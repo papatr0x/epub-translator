@@ -236,12 +236,14 @@ def build(input_epub: Path, output_epub: Path | None, src_lang: str, tgt_lang: s
             untranslated.add(text)
         return cache.get(text)
 
+    # Comillas españolas al armar en español (spanish_quotes en translate_epub.py)
+    quotes = "es" if tgt_lang.split("-")[0].lower() == "es" else None
     spine = spine_files(src_dir, include_rest=False)
     rendered = {}
     cut = len(spine)
     units_total = units_done = 0
     for i, f in enumerate(spine):
-        soup, text, n, incomplete = apply_translations(f, lookup)
+        soup, text, n, incomplete = apply_translations(f, lookup, quotes)
         rendered[f] = (soup, text, n)
         units_total += n
         units_done += n - incomplete
@@ -249,7 +251,7 @@ def build(input_epub: Path, output_epub: Path | None, src_lang: str, tgt_lang: s
             cut = i
     for f in spine_files(src_dir):
         if f not in rendered:  # HTML fuera del spine (nav, etc.)
-            soup, text, n, _ = apply_translations(f, lookup)
+            soup, text, n, _ = apply_translations(f, lookup, quotes)
             rendered[f] = (soup, text, n)
 
     partial = cut < len(spine)

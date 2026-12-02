@@ -257,7 +257,17 @@ Notas:
    traducción, se reintenta con penalización de repetición y el doble de margen. Si vuelve a
    fallar, se conserva el texto original, queda anotado en el log y se reintenta la próxima
    vez que lances la traducción; `build_epub.py` avisa cuántos textos quedaron así.
-4. **Caché:** cada traducción se agrega a un archivo JSONL apenas termina. La clave es un hash
+4. **Adaptación:** con Gemma 4 el texto se reformula para que suene escrito en el idioma
+   destino, no calcado del original, con su puntuación: en español, los diálogos van con raya
+   (—¿Qué? —dijo Lena). Al armar un libro en español, las comillas que queden pasan a « »
+   (y “ ” dentro de una cita), también en libros ya traducidos. El cambio
+   de redacción solo aplica a lo que se traduce de nuevo: para un libro ya traducido, borra
+   su `cache_*.jsonl`.
+5. **Concordancia (destino español, Gemma 4):** a veces el modelo escribe el artículo con el
+   género del idioma original («la vestíbulo», por *die* Halle). Al terminar, los párrafos
+   sospechosos (unos pocos por libro) pasan por una revisión que corrige solo artículos y
+   terminaciones. También se aplica a libros ya traducidos: basta relanzar `translate_epub.py`.
+6. **Caché:** cada traducción se agrega a un archivo JSONL apenas termina. La clave es un hash
    de modelo + idiomas + texto: lo repetido se traduce una sola vez.
 
 El detalle de las optimizaciones (por qué es rápido, cómo retoma) está en el docstring de
@@ -273,6 +283,8 @@ El detalle de las optimizaciones (por qué es rápido, cómo retoma) está en el
 - Los fragmentos muy cortos y sin contexto que el modelo no logra traducir (letras decorativas,
   un "th" en superíndice) se dejan en el idioma original.
 - La estimación de tiempo usa como referencia un M5 Pro; en otras máquinas varía.
+- La revisión de concordancia solo encuentra sustantivos con terminación típica (-ción, -dad,
+  -o…): un error como «la árbol» se escapa.
 
 ## Licencias
 

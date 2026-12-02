@@ -140,6 +140,37 @@ Otras decisiones:
     eso algunas palabras de la traducción (la calidad es la misma). Lo ya
     guardado en la caché no se toca.
 
+15. Revisión de concordancia de género  (review_gender)
+    El modelo a veces escribe el artículo con el género de la palabra en el
+    idioma original: «la vestíbulo» (die Halle), «el agitación» (der Aufruhr).
+    Pedirlo en el prompt de traducción casi no ayuda (6 de 9 seguían mal). Lo
+    que funciona es una segunda pasada: se le da al modelo el texto en
+    español y se le pide corregir solo la concordancia (9 de 9 corregidos, y
+    0 cambios en 13 párrafos correctos).
+    - Solo se revisan los párrafos sospechosos (gender_suspect: artículo
+      seguido de un sustantivo con terminación del otro género, como -ción o
+      -o): entre 3 y 28 por libro, menos de un minuto. No detecta todo: «la
+      árbol» no tiene una terminación que lo delate.
+    - La corrección se acepta solo si cambió artículos o terminaciones
+      (agreement_only); si el modelo reescribió otra cosa, queda la traducción.
+    - Revisado o no, se guarda con la marca "g" y no se vuelve a revisar.
+      Como trabaja sobre la caché, también corrige libros ya traducidos.
+    - Solo con destino español y modelos "chat" (Gemma 4): TranslateGemma
+      tiene su propia plantilla y no acepta otras instrucciones.
+
+16. Adaptación al idioma destino  (CHAT_SYSTEM_PROMPT, spanish_quotes)
+    El prompt de los modelos "chat" pide un texto que suene escrito en el
+    idioma destino: reordenar y reformular cuando la estructura del original
+    sonaría ajena («al mismo partido y al mismo peso» → «compartían partido y
+    pesaban lo mismo»), y usar sus convenciones de puntuación (TARGET_QUOTES).
+    En español, los diálogos van con raya (—¿Qué? —dijo Lena) aunque el
+    original use comillas: en la prueba, 20 de 20. El prompt no es
+    parte de la clave de caché: lo ya traducido no cambia; para aplicarlo a un
+    libro hay que borrar su caché.
+    Al armar un libro en español, spanish_quotes deja « » (y “ ” para una cita
+    dentro de otra) en todas las unidades, también las traducidas antes: el
+    modelo mezclaba estilos y keep_edge_punctuation duplicaba comillas («»).
+
 Uso:
     .venv/bin/python translate_epub.py <entrada.epub> --src <idioma> [--tgt es] [--batch 32] [-q]
 
@@ -153,6 +184,7 @@ Ejemplos:
 
 import argparse
 import copy
+import difflib
 import hashlib
 import json
 import os
@@ -238,11 +270,27 @@ THINKING_RE = re.compile(r"<\|channel>.*?<channel\|>", re.DOTALL)
 # su plantilla ya fija el rol de traductor.
 CHAT_SYSTEM_PROMPT = (
     "You are a professional literary translator from {src} to {tgt}. Translate the "
-    "user's text into {tgt}. Preserve meaning, tone and register; translate colloquialisms "
-    "and idioms by their meaning, not word for word. Keep the Markdown emphasis markers "
-    "(*x*, **x**) around the corresponding words, and keep the original quotation marks "
-    "and punctuation style. Reply only with the translation, without comments, notes or "
-    "surrounding quotes.")
+    "user's text into natural, fluent {tgt}, as a native {tgt} writer would have written "
+    "it. Preserve meaning, tone and register, but do not copy the {src} sentence "
+    "structure: reorder clauses, change word order and rephrase whenever a literal "
+    "rendering would sound foreign or unclear in {tgt}. Translate colloquialisms and "
+    "idioms by their meaning, not word for word. Use the {tgt} quotation marks and "
+    "punctuation conventions{quotes}. Keep the Markdown emphasis markers (*x*, **x**) "
+    "around the corresponding words, and do not add markers that are not in the text. "
+    "Reply only with the translation, without comments, notes or surrounding quotes.")
+# Convenciones de diálogo y comillas por idioma destino, para CHAT_SYSTEM_PROMPT
+TARGET_QUOTES = {"es": (
+    ": write dialogue as Spanish novels do, starting each spoken line with a dash (—) "
+    "and enclosing the narrator's interjections in dashes (—dijo él—), even if the "
+    "original uses quotation marks; use « » for quotations that are not dialogue")}
+# Revisión de concordancia (docstring, punto 15)
+REVIEW_SYSTEM_PROMPT = (
+    "You are a {tgt} copy editor. The user's text is a {tgt} translation from {src}. "
+    "Fix only grammatical gender agreement errors: articles, determiners, adjectives and "
+    "pronouns that do not agree with the gender of their {tgt} noun (for example "
+    "«la vestíbulo» → «el vestíbulo»). Change nothing else: keep every other word, the "
+    "punctuation and the Markdown markers exactly. Reply only with the text.")
+QUOTE_CHARS = set("«»„“”‚‘’‹›\"'")
 LANG_NAMES = {"de": "German", "en": "English", "es": "Spanish", "fr": "French",
               "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "pl": "Polish",
               "ru": "Russian", "ca": "Catalan", "sv": "Swedish", "da": "Danish"}
@@ -420,6 +468,8 @@ class TranslationCache:
     - Un texto que el modelo no logró traducir se guarda con "f": 1 y el texto
       original: el libro se puede armar igual (ese párrafo queda sin traducir),
       pero translate_epub.py lo vuelve a intentar en la próxima ejecución.
+    - Una traducción ya revisada por la revisión de concordancia se guarda con
+      "g": 1, para no revisarla de nuevo (docstring, punto 15).
     - read_only=True permite que build_epub.py la lea mientras translate_epub.py
       sigue escribiendo: solo se agregan líneas, nunca se reescribe el archivo.
     """
@@ -432,6 +482,7 @@ class TranslationCache:
         self.notes = notes or []
         self.data: dict[str, str] = {}
         self.failed_keys: set[str] = set()  # claves guardadas con el original
+        self.checked_keys: set[str] = set()  # concordancia ya revisada
         if path.exists():
             with path.open(encoding="utf-8") as f:
                 for line in f:
@@ -445,6 +496,10 @@ class TranslationCache:
                         self.failed_keys.add(entry["k"])
                     else:
                         self.failed_keys.discard(entry["k"])
+                    if entry.get("g"):
+                        self.checked_keys.add(entry["k"])
+                    else:
+                        self.checked_keys.discard(entry["k"])
         self._fh = None
         if read_only:
             return
@@ -472,7 +527,11 @@ class TranslationCache:
         """¿Lo guardado para `text` es el original porque la traducción falló?"""
         return self._key(text) in self.failed_keys
 
-    def put(self, text: str, translated: str, failed: bool = False):
+    def is_checked(self, text: str) -> bool:
+        """¿La traducción de `text` ya pasó por la revisión de concordancia?"""
+        return self._key(text) in self.checked_keys
+
+    def put(self, text: str, translated: str, failed: bool = False, checked: bool = False):
         key = self._key(text)
         self.data[key] = translated
         entry = {"k": key, "t": translated}
@@ -481,6 +540,11 @@ class TranslationCache:
             self.failed_keys.add(key)
         else:
             self.failed_keys.discard(key)
+        if checked:
+            entry["g"] = 1
+            self.checked_keys.add(key)
+        else:
+            self.checked_keys.discard(key)
         self._fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
         # flush por entrada: el costo es despreciable al lado de la generación
         # (~0.4 s por texto) y garantiza que el progreso quede en disco.
@@ -531,20 +595,23 @@ class Translator:
         self._build_prefix_cache()
         print(f"[model] Listo ({time.time() - t0:.1f}s)\n", flush=True)
 
-    def _prompt(self, text: str) -> tuple[list[int], int]:
+    def _prompt(self, text: str, system: str | None = None) -> tuple[list[int], int]:
         """Devuelve (tokens del prompt, max_tokens para esta salida).
 
         TranslateGemma recibe los idiomas como campos del mensaje (no como una
         instrucción en texto libre); su plantilla de chat arma el prompt. Las
         notas de traducción que apliquen al texto se insertan en él. Un modelo
         general ("chat") recibe instrucciones de traductor como mensaje de
-        sistema, con las notas al final, y el razonamiento desactivado."""
-        block = self.cache.notes_block(text)
+        sistema, con las notas al final, y el razonamiento desactivado.
+        `system` reemplaza las instrucciones de traductor (revisión de
+        concordancia); en ese caso no se agregan notas."""
+        block = "" if system else self.cache.notes_block(text)
         n_in = len(self.tokenizer.encode(text))
         max_tokens = int(n_in * MAX_TOKENS_FACTOR) + MAX_TOKENS_MARGIN
         if MODEL_KIND == "chat":
-            system = CHAT_SYSTEM_PROMPT.format(src=lang_name(self.src_lang),
-                                               tgt=lang_name(self.tgt_lang))
+            system = (system or CHAT_SYSTEM_PROMPT).format(
+                src=lang_name(self.src_lang), tgt=lang_name(self.tgt_lang),
+                quotes=TARGET_QUOTES.get(self.tgt_lang.split("-")[0].lower(), ""))
             if block:
                 system += "\n\n" + block
             # enable_thinking=False: sin esto Gemma 4 "piensa" antes de responder
@@ -593,12 +660,17 @@ class Translator:
         mx.eval([c.state for c in cache])
         self.prefix, self.prefix_cache = samples[0][:n], cache
 
-    def translate_many(self, texts: list[str], failed: set[str]):
+    def translate_many(self, texts: list[str], failed: set[str],
+                       system: str | None = None, save=None):
         """Traduce `texts` y guarda cada resultado en la caché apenas termina.
         Si la salida es mala (bucle, cortada, demasiado larga) se reintenta una vez
         con penalización de repetición y el doble de max_tokens; si vuelve a
         fallar se guarda el texto original marcado como fallo (se reintenta en
-        la próxima ejecución). Los textos con error se agregan a `failed`."""
+        la próxima ejecución). Los textos con error se agregan a `failed`.
+
+        Con `system` y `save(texto, resultado, fallo)` sirve para otras pasadas
+        sobre el modelo (la revisión de concordancia): otro prompt y otra forma
+        de guardar el resultado."""
         import mlx.core as mx
         from mlx_lm.generate import BatchGenerator
         from mlx_lm.sample_utils import make_logits_processors
@@ -634,7 +706,7 @@ class Translator:
             while queue and len(active) < batch:
                 text, attempt = queue.pop()
                 try:
-                    prompt, max_tokens = self._prompt(text)
+                    prompt, max_tokens = self._prompt(text, system)
                 except Exception as e:
                     print(f"    ⚠ Error preparando prompt: {e}", flush=True)
                     failed.add(text)
@@ -684,8 +756,11 @@ class Translator:
                 # Se guarda apenas termina, sin esperar al resto del batch.
                 # Un fallo se guarda marcado: sirve para armar el libro, y
                 # la próxima ejecución lo vuelve a intentar.
-                self.cache.put(text, result, failed=bool(problem))
-                self.generated += 1
+                if save:
+                    save(text, result, bool(problem))
+                else:
+                    self.cache.put(text, result, failed=bool(problem))
+                    self.generated += 1
                 done += 1
                 now = time.time()
                 if now - last_report >= PROGRESS_EVERY_S or done == total:
@@ -724,7 +799,7 @@ class Translator:
                 gen.close()
                 gen = None
                 mx.clear_cache()  # devuelve al sistema la memoria del batch
-        if kept_original:
+        if kept_original and not save:
             print(f"    ⚠ {kept_original} textos quedaron en el idioma original (ver arriba); "
                   "se reintentan al relanzar")
 
@@ -1087,14 +1162,62 @@ def keep_edge_punctuation(source: str, result: str) -> str:
     la puntuación inicial: ", such as the family" → "como la familia". Sin la
     coma ni el espacio, la palabra anterior (p. ej. una cursiva) quedaba pegada
     ("ministerialescomo"). También repone comas, dos puntos o signos de
-    apertura al final, que unen el fragmento con el siguiente."""
+    apertura al final, que unen el fragmento con el siguiente.
+
+    Una comilla cuenta como presente aunque el modelo la haya cambiado por la
+    del idioma destino («»Quiero» salía de reponer » delante de «Quiero)."""
     lead = re.match(r"[,.;:!?)\]»”’]+\s*", source)
-    if lead and not result.startswith(lead.group(0).rstrip()[0]):
+    if lead and not result.startswith(lead.group(0).rstrip()[0]) and not (
+            lead.group(0)[0] in QUOTE_CHARS and result[:1] in QUOTE_CHARS):
         result = lead.group(0) + result.lstrip()
     trail = re.search(r"\s*[,;:(\[«“‘]$", source)
-    if trail and not result.endswith(trail.group(0).strip()):
+    if trail and not result.endswith(trail.group(0).strip()) and not (
+            trail.group(0).strip() in QUOTE_CHARS and result.rstrip()[-1:] in QUOTE_CHARS):
         result = result.rstrip() + trail.group(0)
     return result
+
+
+def spanish_quotes(unit):
+    """Comillas españolas en una unidad ya traducida: « » para las citas y “ ”
+    para una cita dentro de otra.
+
+    Hacía falta porque el modelo mezcla estilos (»«Quiero ir», dijo ella«) y
+    porque en alemán »así« abre con el signo que en español cierra. Por eso no
+    se mira qué signo es, sino dónde está: pegado a la palabra siguiente abre,
+    pegado a la anterior cierra. Solo se tocan » y «; las demás comillas
+    quedan como están."""
+    nodes = [unit] if isinstance(unit, NavigableString) else [
+        n for n in unit.descendants if type(n) is NavigableString]
+    texts = [str(n) for n in nodes]
+    full = "".join(texts)
+    if "»" not in full and "«" not in full:
+        return
+    chars, depth = list(full), 0
+    for i, ch in enumerate(full):
+        if ch not in "»«":
+            continue
+        prev = full[i - 1] if i else " "
+        nxt = full[i + 1] if i + 1 < len(full) else " "
+        if prev in "»«":  # dos seguidas: decide lo que viene después
+            opening = nxt.isalnum() or nxt in "¿¡*"
+        elif prev.isspace() or prev in "([—–-/“‘" or not prev.isalnum() and nxt.isalnum():
+            opening = True
+        elif nxt.isspace() or nxt in ".,;:!?)]—–-»«”’…":
+            opening = False
+        else:
+            opening = depth == 0
+        if opening:
+            chars[i] = "«" if depth % 2 == 0 else "“"
+            depth += 1
+        else:
+            depth = max(0, depth - 1)
+            chars[i] = "»" if depth % 2 == 0 else "”"
+    pos = 0
+    for node, text in zip(nodes, texts):
+        new = "".join(chars[pos:pos + len(text)])
+        pos += len(text)
+        if new != text:
+            node.replace_with(NavigableString(new))
 
 
 def translate_string(node: NavigableString, lookup: Lookup, soup=None) -> bool:
@@ -1302,15 +1425,110 @@ def confirm_plan(input_epub: Path, src_lang: str, tgt_lang: str, work_dir: Path,
     return answer in {"s", "si", "sí", "y", "yes"}
 
 
+# ─── Revisión de concordancia (docstring, punto 15) ────────────────────────────
+
+_MASC_DET = {"el", "un", "este", "ese", "aquel", "del", "al"}
+_SUSPECT_PAIR = re.compile(r"\b(el|un|este|ese|aquel|del|al|la|una|esta|esa|aquella)"
+                           r"\s+([a-záéíóúñü]+)\b", re.IGNORECASE)
+_FEM_ENDING = re.compile(r"(ción|sión|dad|tad|tud|umbre|ie)$")
+_MASC_EXCEPTIONS = {"pie", "tie"}  # masculinos con terminación femenina
+_FEM_EXCEPTIONS = {"mano", "foto", "radio", "moto", "libido", "seo", "dinamo", "nao",
+                   "polio", "modelo", "soprano", "testigo"}
+# Palabras que la revisión puede agregar, quitar o cambiar libremente
+_AGREEMENT_WORDS = {"el", "la", "los", "las", "lo", "un", "una", "unos", "unas", "del",
+                    "al", "de", "a", "este", "esta", "estos", "estas", "ese", "esa",
+                    "esos", "esas", "aquel", "aquella", "aquellos", "aquellas"}
+
+
+def gender_suspect(text: str) -> bool:
+    """¿Hay un artículo seguido de un sustantivo con terminación del otro género
+    («el agitación», «la vestíbulo»)? Da falsos positivos («la tengo»): la
+    revisión los deja como están."""
+    for m in _SUSPECT_PAIR.finditer(text):
+        article, noun = m.group(1).lower(), m.group(2).lower()
+        if len(noun) < 4:
+            continue
+        if article in _MASC_DET:
+            if _FEM_ENDING.search(noun) and noun not in _MASC_EXCEPTIONS:
+                return True
+        elif noun.endswith("o") and noun not in _FEM_EXCEPTIONS:
+            return True
+    return False
+
+
+def agreement_only(old: str, new: str) -> bool:
+    """¿`new` difiere de `old` solo en artículos y terminaciones? Cada cambio
+    abarca como mucho 2 palabras, y las que no son artículos conservan sus
+    primeras 3 letras («todo aquel» → «toda aquella»)."""
+    a, b = old.split(), new.split()
+    changes = [(a[i1:i2], b[j1:j2]) for op, i1, i2, j1, j2 in
+               difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+               if op != "equal"]
+    if len(changes) > 4:
+        return False
+
+    def words(ws):
+        return [w for w in ws if w.strip(".,;:!?¡¿«»\"'()—-*").lower() not in _AGREEMENT_WORDS]
+
+    for x, y in changes:
+        if len(x) > 2 or len(y) > 2:
+            return False
+        wx, wy = words(x), words(y)
+        if len(wx) != len(wy) or any(p[:3].lower() != q[:3].lower() for p, q in zip(wx, wy)):
+            return False
+    return True
+
+
+def review_gender(tr: "Translator", cache: TranslationCache, html_files: list[Path],
+                  extra_texts: list[str]):
+    """Revisa la concordancia de las traducciones sospechosas del libro que aún
+    no se revisaron y guarda cada una con la marca "g" (docstring, punto 15)."""
+    # traducción -> textos originales que la tienen (normalmente uno)
+    pending: dict[str, list[str]] = {}
+
+    def collect(text: str) -> str | None:
+        result = cache.get(text)
+        if (result and not cache.is_failed(text) and not cache.is_checked(text)
+                and gender_suspect(result)):
+            pending.setdefault(result, []).append(text)
+        return result
+
+    for t in extra_texts:
+        collect(t)
+    for f in html_files:
+        apply_translations(f, collect)
+    if not pending:
+        return
+    print(f"[review] Revisando la concordancia de {len(pending)} textos sospechosos...",
+          flush=True)
+    fixed = rejected = 0
+
+    def save(translation: str, result: str, problem: bool):
+        nonlocal fixed, rejected
+        changed = not problem and result != translation
+        ok = changed and agreement_only(translation, result)
+        fixed += ok
+        rejected += changed and not ok
+        for text in pending[translation]:
+            cache.put(text, result if ok else translation, checked=True)
+
+    tr.translate_many(list(pending), set(), system=REVIEW_SYSTEM_PROMPT, save=save)
+    print(f"[review] {fixed} corregidos, {len(pending) - fixed - rejected} sin cambios"
+          + (f", {rejected} descartados (cambiaban algo más que la concordancia)"
+             if rejected else "") + ".", flush=True)
+
+
 # ─── Pipeline ──────────────────────────────────────────────────────────────────
 
-def apply_translations(html_file: Path, lookup: Lookup):
+def apply_translations(html_file: Path, lookup: Lookup, quotes: str | None = None):
     """Parsea un HTML y aplica las traducciones disponibles.
     Devuelve (soup, texto_original, unidades, unidades_incompletas).
 
     Lo usan las dos fases: run() para planificar (con un lookup que anota lo que
     falta) y build_epub.py para armar el libro (con cache.get). Compartir el
-    código garantiza que las claves pedidas y las buscadas coincidan."""
+    código garantiza que las claves pedidas y las buscadas coincidan.
+    Con quotes="es" (al armar un libro en español) normaliza las comillas de
+    cada unidad (spanish_quotes)."""
     text = html_file.read_text(encoding="utf-8")
     soup = BeautifulSoup(text, "html.parser")
     units = collect_units(soup)
@@ -1319,6 +1537,8 @@ def apply_translations(html_file: Path, lookup: Lookup):
         ok = (translate_block(u, lookup, soup) if isinstance(u, Tag)
               else translate_string(u, lookup, soup))
         incomplete += not ok
+        if ok and quotes == "es":
+            spanish_quotes(u)
     return soup, text, len(units), incomplete
 
 
@@ -1391,6 +1611,9 @@ def run(input_epub: Path, src_lang: str, tgt_lang: str, ask: bool = True) -> boo
                   f"{len(missing)} textos pendientes.", flush=True)
             model_file(work_dir).write_text(MODEL_NAME + "\n", encoding="utf-8")
             tr.translate_many(list(missing), failed)
+        translated_now = tr.generated
+        if tgt_lang.split("-")[0].lower() == "es" and MODEL_KIND == "chat":
+            review_gender(tr, cache, html_files, title_texts + ncx_texts)
     except KeyboardInterrupt:
         # Ctrl+C es seguro: todo lo terminado ya está en disco (flush por entrada).
         cache.close()
@@ -1400,7 +1623,7 @@ def run(input_epub: Path, src_lang: str, tgt_lang: str, ask: bool = True) -> boo
 
     elapsed = time.time() - start
     print(f"\n✅ Traducción terminada en {elapsed / 60:.1f} min "
-          f"({tr.generated} textos traducidos ahora, {len(failed)} con error)")
+          f"({translated_now} textos traducidos ahora, {len(failed)} con error)")
     if failed:
         print("   ⚠ Esos textos quedan en el idioma original en el EPUB; "
               "relanza para reintentarlos.")
