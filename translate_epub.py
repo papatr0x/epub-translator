@@ -171,6 +171,27 @@ Otras decisiones:
     dentro de otra) en todas las unidades, también las traducidas antes: el
     modelo mezclaba estilos y keep_edge_punctuation duplicaba comillas («»).
 
+17. Glosario de nombres  (build_names_glossary)
+    Cada párrafo se traduce por separado, así que un mismo nombre salía de
+    formas distintas: en el libro de Austria, «Maximilian» 12 veces y
+    «Maximiliano» 28; «Sigismundo» y «Segismundo». Sobre todo quedaba sin
+    traducir al comienzo de un párrafo.
+    - La primera vez que se traduce un libro (con un modelo "chat"), se buscan
+      las palabras con mayúscula que se repiten (name_candidates) y el modelo
+      da, en lotes de 50, la forma en el idioma destino de las que son nombres
+      de personas, dinastías o lugares con una forma establecida: reyes, papas
+      y santos se traducen; las personas modernas no.
+    - Se guarda en work/<libro>/nombres_<src>-<tgt>.md con el formato de las
+      notas: cada párrafo recibe en su prompt solo los nombres que contiene y,
+      como las notas son parte de la clave de caché, en un libro ya traducido
+      se rehacen solo esos párrafos. El archivo se puede editar.
+    - El patrón no se aplica si sigue otra palabra con mayúscula: «Johann» →
+      «Juan» no toca a «Johann Fries», y «Otto» no toca a «Otto I», que tiene
+      su propia entrada.
+    - Al armar el libro, enforce_names reemplaza la forma original que el
+      modelo haya dejado pese a la nota (pasaba en ~1% de los párrafos, sobre
+      todo con el nombre al comienzo).
+
 Uso:
     .venv/bin/python translate_epub.py <entrada.epub> --src <idioma> [--tgt es] [--batch 32] [-q]
 
@@ -183,6 +204,7 @@ Ejemplos:
 """
 
 import argparse
+import collections
 import copy
 import difflib
 import hashlib
@@ -291,6 +313,22 @@ REVIEW_SYSTEM_PROMPT = (
     "«la vestíbulo» → «el vestíbulo»). Change nothing else: keep every other word, the "
     "punctuation and the Markdown markers exactly. Reply only with the text.")
 QUOTE_CHARS = set("«»„“”‚‘’‹›\"'")
+# Glosario de nombres (docstring, punto 17)
+NAMES_SYSTEM_PROMPT = (
+    "You prepare a glossary of names for translating a book from {src} to {tgt}. The user "
+    "lists capitalized words from the book, each with a short example of its use. For each "
+    "one that is the name of a person, dynasty or place and has an established {tgt} form "
+    "different from the original, give that form: the one a {tgt} historian would use for "
+    "monarchs, members of royal and noble houses, popes and saints (Maximilian → Maximiliano), "
+    "and the usual {tgt} name of places (Vienna → Viena). Keep the regnal number. Use "
+    "one form for all spellings of the same name and inside longer names (Sigismund, "
+    "Siegmund → Segismundo; Pressburg, Peace of Pressburg → Presburgo, Paz de Presburgo). Skip "
+    "names of modern people, names without an established {tgt} form and words that are not "
+    "names. A first name used alone (Ferdinand, Leopold) refers to a ruler or noble: give "
+    "its form even if modern people share it, because a name followed by a surname is "
+    "never changed. Reply only "
+    "with lines in the form: original => {tgt} form")
+NAMES_PER_PROMPT = 50
 LANG_NAMES = {"de": "German", "en": "English", "es": "Spanish", "fr": "French",
               "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "pl": "Polish",
               "ru": "Russian", "ca": "Catalan", "sv": "Swedish", "da": "Danish"}
@@ -426,10 +464,16 @@ def parse_notes(path: Path) -> list[Note]:
     return notes
 
 
+def names_path(input_epub: Path, src_lang: str, tgt_lang: str) -> Path:
+    """Glosario de nombres del libro, en su carpeta de trabajo (punto 17)."""
+    return book_dirs(input_epub)[0] / f"nombres_{src_lang}-{tgt_lang}.md"
+
+
 def notes_files(input_epub: Path, src_lang: str, tgt_lang: str) -> list[Path]:
     """Archivos de notas que existen para este libro y par de idiomas."""
     candidates = [NOTES_DIR / f"{src_lang}-{tgt_lang}.md",
-                  input_epub.with_name(f"{input_epub.stem}.notas.md")]
+                  input_epub.with_name(f"{input_epub.stem}.notas.md"),
+                  names_path(input_epub, src_lang, tgt_lang)]
     return [p for p in candidates if p.exists()]
 
 
@@ -1518,6 +1562,126 @@ def review_gender(tr: "Translator", cache: TranslationCache, html_files: list[Pa
              if rejected else "") + ".", flush=True)
 
 
+# ─── Glosario de nombres (docstring, punto 17) ─────────────────────────────────
+
+_CAP_WORD = r"[A-ZÀ-ÖØ-Þ][\w'’-]*[a-zß-ÿ][\w'’-]*"
+_NAME_RE = re.compile(rf"{_CAP_WORD}(?:\s+(?:(?:of|von|van|de|der|du|zu|the|la|le)\s+)?"
+                      rf"{_CAP_WORD})*(?:\s+[IVX]{{1,4}}\b)?")
+# En alemán todos los sustantivos van con mayúscula: los muy frecuentes
+# (Bruder, Augen, Zeit) no son nombres. Escala zipf de wordfreq.
+_COMMON_NOUN_ZIPF = 4.5
+
+
+def name_candidates(texts: list[str], src_lang: str) -> list[tuple[str, str]]:
+    """Palabras con mayúscula que se repiten en el libro, con un ejemplo de uso:
+    [(nombre, contexto)], de más a menos frecuente. Se descartan las que solo
+    aparecen al comienzo de una oración ("The", "However") y las que también se
+    usan en minúscula (palabras comunes). Muchas no son nombres: las filtra el
+    modelo."""
+    counts: collections.Counter = collections.Counter()
+    initial: collections.Counter = collections.Counter()
+    context: dict[str, str] = {}
+    for t in texts:
+        for m in _NAME_RE.finditer(t):
+            name = re.sub(r"[’']s$", "", m.group(0)).strip("'’-")
+            counts[name] += 1
+            before = t[:m.start()].rstrip()
+            if not before or before[-1] in ".!?:»«\"“”—–(":
+                initial[name] += 1
+            elif name not in context:
+                context[name] = " ".join(t[max(0, m.start() - 60):m.end() + 40].split())
+    lower = set(re.findall(r"\b[a-zß-ÿ][\w'’-]*", "\n".join(texts)))
+    zipf = None
+    if src_lang.split("-")[0].lower() == "de":
+        try:
+            from wordfreq import zipf_frequency
+            zipf = lambda w: zipf_frequency(w, "de")
+        except ImportError:
+            pass
+
+    def is_candidate(name: str) -> bool:
+        if counts[name] < 2 or name not in context:
+            return False
+        if " " in name:
+            return True
+        w = name.lower()
+        return w not in lower and not (zipf and zipf(w) >= _COMMON_NOUN_ZIPF)
+
+    return [(n, context[n]) for n, _ in counts.most_common() if is_candidate(n)]
+
+
+def build_names_glossary(tr: "Translator", input_epub: Path, src_lang: str, tgt_lang: str,
+                         html_files: list[Path], extra_texts: list[str]) -> Path:
+    """Crea el glosario de nombres del libro (una sola vez) y lo guarda con el
+    formato de las notas de traducción, para que se pueda revisar y editar."""
+    texts: list[str] = list(extra_texts)
+
+    def collect(text: str) -> None:
+        texts.append(text)
+
+    for f in html_files:
+        apply_translations(f, collect)
+    candidates = name_candidates(list(dict.fromkeys(texts)), src_lang)
+    print(f"[names] Creando el glosario de nombres ({len(candidates)} candidatos)...",
+          flush=True)
+    known = {n for n, _ in candidates}
+    chunks = ["\n".join(f"- {n}: {c}" for n, c in candidates[i:i + NAMES_PER_PROMPT])
+              for i in range(0, len(candidates), NAMES_PER_PROMPT)]
+    found: dict[str, str] = {}
+
+    def save(chunk: str, result: str, problem: bool):
+        if problem:
+            return
+        for line in result.splitlines():
+            m = re.match(r"\s*[-*]?\s*(.+?)\s*=>\s*(.+?)\s*$", line)
+            if m and m.group(1) in known and m.group(2) != m.group(1):
+                found[m.group(1)] = m.group(2).strip("«»\"")
+
+    tr.translate_many(chunks, set(), system=NAMES_SYSTEM_PROMPT, save=save)
+    order = {n: i for i, (n, _) in enumerate(candidates)}
+    lines = [f"# Nombres de «{input_epub.stem}» ({src_lang} → {tgt_lang})", "",
+             "Generado por translate_epub.py la primera vez que se tradujo el libro.",
+             "Cada nombre se traduce siempre con la forma indicada. Puedes corregir,",
+             "agregar o borrar entradas: al relanzar la traducción se rehacen solo los",
+             "párrafos con los nombres cambiados. Si borras este archivo se vuelve a",
+             "generar; si lo dejas vacío (sin entradas), no se usa.", ""]
+    for name in sorted(found, key=order.get):
+        # Sin mayúscula detrás: «Otto» no debe aplicarse a «Otto Bauer» ni a
+        # «Otto I», que tienen su propia entrada (o se dejan como están).
+        lines += [f"## \\b{re.escape(name)}\\b(?!(?-i:\\s+[A-Z]))",
+                  f"Escribe «{name}» siempre como «{found[name]}».", ""]
+    path = names_path(input_epub, src_lang, tgt_lang)
+    path.write_text("\n".join(lines), encoding="utf-8")
+    print(f"[names] {len(found)} nombres en {path.relative_to(SCRIPT_DIR)}", flush=True)
+    return path
+
+
+_GLOSSARY_NOTE = re.compile(r"Escribe «(.+?)» siempre como «(.+?)»\.?$")
+
+
+def glossary_names(notes: list[Note]) -> list[tuple[re.Pattern, re.Pattern, str]]:
+    """Entradas del glosario de nombres entre las notas: (patrón en el original,
+    forma original suelta en la traducción, forma en el idioma destino)."""
+    names = []
+    for n in notes:
+        m = _GLOSSARY_NOTE.match(n.text)
+        if m:
+            loose = re.compile(rf"\b{re.escape(m.group(1))}\b(?!\s+[A-ZÀ-ÖØ-Þ])")
+            names.append((n.pattern, loose, m.group(2)))
+    return names
+
+
+def enforce_names(source: str, result: str, names) -> str:
+    """Reemplaza en la traducción los nombres del glosario que el modelo dejó en
+    su forma original pese a la nota («Ferdinand logró» → «Fernando logró»).
+    Solo si el nombre está en el original, y nunca seguido de otra palabra con
+    mayúscula (Ferdinand Raimund queda igual)."""
+    for pattern, loose, target in names:
+        if pattern.search(source):
+            result = loose.sub(target, result)
+    return result
+
+
 # ─── Pipeline ──────────────────────────────────────────────────────────────────
 
 def apply_translations(html_file: Path, lookup: Lookup, quotes: str | None = None):
@@ -1550,18 +1714,30 @@ def run(input_epub: Path, src_lang: str, tgt_lang: str, ask: bool = True) -> boo
     created_work_dir = not work_dir.exists()
     extract_epub(input_epub, src_dir)
 
-    notes = load_notes(input_epub, src_lang, tgt_lang)
-    notes_desc = describe_notes(input_epub, src_lang, tgt_lang, notes)
-    if not ask:
-        print(f"[notes] {notes_desc}", flush=True)
     cache = TranslationCache(cache_path(work_dir, src_lang, tgt_lang), src_lang, tgt_lang,
-                             notes=notes)
+                             notes=load_notes(input_epub, src_lang, tgt_lang))
     tr = Translator(src_lang, tgt_lang, cache)
     html_files = spine_files(src_dir)
     ncx = find_ncx(src_dir)
     ncx_texts = ([split_ws(t.text)[1] for t in ncx_label_nodes(etree.parse(str(ncx)))]
                  if ncx and ncx.exists() else [])
     title_texts = opf_title_texts(src_dir)
+    # Glosario de nombres: se crea una vez por libro, antes de planificar, porque
+    # cambia qué párrafos hay que traducir (punto 17). TranslateGemma no sigue
+    # las instrucciones que hacen falta para crearlo.
+    if MODEL_KIND == "chat" and not names_path(input_epub, src_lang, tgt_lang).exists():
+        try:
+            build_names_glossary(tr, input_epub, src_lang, tgt_lang, html_files,
+                                 title_texts + ncx_texts)
+        except KeyboardInterrupt:
+            cache.close()
+            print("\n⏸  Interrumpido. El glosario de nombres se crea al relanzar.")
+            sys.exit(130)
+        cache.notes = load_notes(input_epub, src_lang, tgt_lang)
+    notes = cache.notes
+    notes_desc = describe_notes(input_epub, src_lang, tgt_lang, notes)
+    if not ask:
+        print(f"[notes] {notes_desc}", flush=True)
 
     # Rondas: cada una recorre el libro con un lookup que anota lo que falta en la
     # caché (en orden de lectura, sin duplicados) y lo traduce. Normalmente basta

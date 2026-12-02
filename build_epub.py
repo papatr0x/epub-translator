@@ -44,7 +44,8 @@ from lxml import etree
 
 from translate_epub import (
     DEFAULT_TARGET_LANG, TranslationCache, apply_translations,
-    add_model_argument, book_dirs, cache_path, find_ncx, find_opf, load_notes,
+    add_model_argument, book_dirs, cache_path, enforce_names, find_ncx, find_opf,
+    glossary_names, load_notes,
     ncx_label_nodes, resolve_href, resolve_model, spine_files, split_ws,
 )
 
@@ -231,10 +232,14 @@ def build(input_epub: Path, output_epub: Path | None, src_lang: str, tgt_lang: s
     # (el libro se arma igual), pero se avisa para que no pasen inadvertidos.
     untranslated: set[str] = set()
 
+    names = glossary_names(cache.notes)
+
     def lookup(text: str) -> str | None:
         if cache.is_failed(text):
             untranslated.add(text)
-        return cache.get(text)
+        result = cache.get(text)
+        # Nombres que el modelo dejó en el original pese al glosario
+        return enforce_names(text, result, names) if result and names else result
 
     # Comillas españolas al armar en español (spanish_quotes en translate_epub.py)
     quotes = "es" if tgt_lang.split("-")[0].lower() == "es" else None

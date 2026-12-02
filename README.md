@@ -71,6 +71,7 @@ reemplaza `python` por `uv run`:
 |---|---|
 | `python translate_epub.py libro.epub --src de` | `uv run translate_epub.py libro.epub --src de` |
 | `python build_epub.py libro.epub --src de` | `uv run build_epub.py libro.epub --src de` |
+| `python translate_and_build.py libro.epub --src de` | `uv run translate_and_build.py libro.epub --src de` |
 
 Sin activar el entorno también funciona con la ruta completa: `.venv/bin/python translate_epub.py …`.
 
@@ -119,6 +120,17 @@ python build_epub.py libro.epub --src de
 
 Se puede ejecutar mientras `translate_epub.py` sigue traduciendo.
 
+### Todo junto: traducir y armar
+
+```bash
+python translate_and_build.py libro.epub --src de
+```
+
+Hace los dos pasos seguidos: traduce (con el mismo plan y la misma pregunta) y, solo si la
+traducción termina, arma `libro (ES).epub`. Si respondes "no" al plan o la interrumpes con
+Ctrl+C, no arma nada; al relanzarlo sigue donde quedó. Acepta las mismas opciones que
+`translate_epub.py` (`--tgt`, `--modelo`, `--batch`, `-q`).
+
 ### Retomar o corregir
 
 Vuelve a ejecutar el mismo comando de traducción: solo traduce lo que falta. Las traducciones
@@ -146,6 +158,18 @@ tradúcelo como «fotografiar» o «sacar/tomar fotos». Nunca como golpear, jug
   al EPUB, con el mismo formato.
 - Si agregas o cambias una nota, al relanzar la traducción se rehacen **solo** los párrafos
   que la usan. El plan muestra cuántos son.
+
+### Glosario de nombres
+
+La primera vez que traduces un libro con Gemma 4, el script arma un glosario con los nombres
+de personas, dinastías y lugares que tienen una forma establecida en el idioma destino
+(«Maximilian» → «Maximiliano», «Vienna» → «Viena»), para que se escriban igual en todo el
+libro. Los nombres de personas modernas no se traducen. Tarda menos de un minuto.
+
+El glosario queda en `work/<libro>/nombres_<src>-<tgt>.md`, con el mismo formato que las
+notas, y puedes corregirlo: al relanzar la traducción se rehacen solo los párrafos con los
+nombres que cambiaste. Si lo borras, se vuelve a generar; si le quitas todas las entradas,
+no se usa.
 
 Con la nota de *knipsen*, los 37 párrafos del libro de prueba que usan esa palabra quedaron
 con la acepción correcta, contra 2 de cada 10 sin la nota.
