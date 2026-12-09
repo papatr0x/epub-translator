@@ -278,7 +278,10 @@ Notas:
    llegan asteriscos. Los párrafos con links o notas al pie se traducen por fragmentos para
    no perderlos. La letra capital del comienzo de un capítulo (`<span class="dropcap">W</span>hat`)
    se traduce junto con su palabra y después toma la primera letra de la traducción
-   («**¿Q**ué es…»). Una letra sola (las del índice) no se manda al modelo.
+   («**¿Q**ué es…»). Una mayúscula sola (las letras del índice) no se manda al modelo, y un
+   fragmento corto sin traducción posible (las letras subrayadas de un acróstico: «th», «aw»)
+   queda igual en vez de contarse como error. Estas reglas dependen del alfabeto, no del
+   idioma.
 3. **Validación:** si una salida entra en bucle, se corta o es una "explicación" en vez de una
    traducción, se reintenta con penalización de repetición y el doble de margen. Si vuelve a
    fallar, se conserva el texto original, queda anotado en el log y se reintenta la próxima

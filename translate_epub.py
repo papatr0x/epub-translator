@@ -203,9 +203,15 @@ Otras decisiones:
     preceda). Sin traducción el bloque queda idéntico al original.
     Solo cuenta una mayúscula al comienzo del bloque y fuera de links y
     superíndices: una marca de nota (<sup>a</sup>Department) no es una capital.
-    Una letra sola (letras del índice, la «B» de «B₁») no se manda al modelo:
-    queda igual. Sí se mandan un carácter chino o japonés suelto y las
-    minúsculas que son una palabra en algún idioma («a», «y», «и»).
+    Un texto de hasta 8 caracteres de un alfabeto con mayúsculas que el modelo
+    no logra traducir ni en el reintento («th», «U-ewe»: letras de un código
+    mnemotécnico) queda igual y sin marca de fallo, para no reintentarlo en
+    cada ejecución. En chino o japonés 8 caracteres son una frase: ahí no.
+    Una mayúscula sola (letras del índice, la «B» de «B₁») no se manda al modelo:
+    queda igual. Sí se mandan las minúsculas solas, que pueden ser una palabra
+    («a», «и», «w»), y un carácter chino o árabe suelto.
+    Todas estas reglas dependen del alfabeto (mayúsculas, signos), no del
+    idioma: valen para cualquier idioma origen y destino.
 
 Uso:
     .venv/bin/python translate_epub.py <entrada.epub> --src <idioma> [--tgt es] [--batch 32] [-q]
@@ -297,6 +303,11 @@ RETRY_REPETITION_CONTEXT = 64
 # en vez de traducir, típico en fragmentos cortos sin contexto)
 MAX_OUTPUT_RATIO = 3
 MAX_OUTPUT_MARGIN = 50
+# Un texto de hasta este largo que tampoco se traduce en el reintento queda
+# igual y no se marca como fallo: son fragmentos sin traducción posible (letras
+# subrayadas de un acróstico o código mnemotécnico: «th», «aw», «U-ewe») y
+# reintentarlos en cada ejecución no cambia nada (docstring, punto 18).
+UNTRANSLATABLE_MAX_CHARS = 8
 END_OF_TURN = "<end_of_turn>"
 # Marcas de fin de turno y de "razonamiento" que pueden quedar en la salida
 # (Gemma 3 usa <end_of_turn>; Gemma 4, <turn|> y un canal <|channel>...<channel|>)
@@ -803,10 +814,15 @@ class Translator:
                 problem = ("cortada por max_tokens" if r.finish_reason == "length"
                            else output_problem(text, result))
                 if problem and attempt == 0:
-                    print(f"    ⟳ Reintento ({problem}): {text[:60]!r}...", flush=True)
+                    if not cased_fragment(text) or save:
+                        print(f"    ⟳ Reintento ({problem}): {text[:60]!r}...", flush=True)
                     queue.append((text, 1))
                     continue
-                if problem:
+                if problem and cased_fragment(text) and not save:
+                    # Fragmento sin traducción posible: queda igual, sin fallo
+                    print(f"    · Se deja igual (sin traducción posible): {text!r}", flush=True)
+                    result, problem = text, None
+                elif problem:
                     print(f"    ⚠ Se conserva el original ({problem}): {text[:60]!r}...",
                           flush=True)
                     result = text
@@ -886,7 +902,9 @@ def output_problem(src: str, out: str) -> str | None:
     - salida > 3x el original + 50: el modelo "explica" en vez de traducir
       (pasa con fragmentos cortos como "th" o "WiE ES"). En el libro de prueba
       ninguna traducción normal de más de 40 caracteres superó 1.9x; el margen
-      fijo evita falsos positivos en textos muy cortos.
+      evita falsos positivos en textos cortos. Crece con el largo del original
+      (10 + 4 por carácter, hasta 50): con un margen fijo, «th» → «Please
+      provide the text you would like me to translate.» (55) pasaba.
     Se usa al generar y también al leer la caché, para corregir entradas malas
     de ejecuciones anteriores. Sobre las 3237 traducciones del libro de prueba
     marcó solo los 3 casos malos reales.
@@ -895,7 +913,10 @@ def output_problem(src: str, out: str) -> str | None:
         return "salida vacía"
     if re.search(r"\b(\w+)(?:\W+\1\b){7,}", out):
         return "bucle de repetición"
-    if len(out) > len(src) * MAX_OUTPUT_RATIO + MAX_OUTPUT_MARGIN:
+    # El margen crece con el original hasta MAX_OUTPUT_MARGIN: un fragmento de
+    # 2 letras no puede dar 55 caracteres («th» → «Please provide the text you
+    # would like me to translate.» pasaba con el margen fijo de 50)
+    if len(out) > len(src) * MAX_OUTPUT_RATIO + min(MAX_OUTPUT_MARGIN, 10 + 4 * len(src)):
         return "salida demasiado larga"
     return None
 
@@ -1297,22 +1318,28 @@ def translate_string(node: NavigableString, lookup: Lookup, soup=None) -> bool:
     return True
 
 
-DROP_CAP_CLASS = re.compile(r"drop|initial|lettrine", re.IGNORECASE)
-# Minúsculas que son una palabra en algún idioma (a, y, o, e, и, в, w, z...):
-# sueltas sí se mandan al modelo (lookup_core)
-ONE_LETTER_WORDS = set("aeiouyàáâèéêìíòóôùúåиовскуяаіwz")
+DROP_CAP_CLASS = re.compile(r"drop|initial|lettrine|versal|capitul", re.IGNORECASE)
 
 
 def lookup_core(core: str, lookup: Lookup) -> str | None:
-    """Traducción de un texto, salvo que sea una letra sola (letras del índice,
-    la «B» de «B₁»): esas no se traducen, quedan igual. El modelo no puede
-    traducirlas y respondía con una explicación (docstring, punto 18).
-    Solo letras con mayúscula y minúscula: un carácter chino o japonés suelto
-    es una palabra y sí se traduce, igual que las minúsculas que son una
-    palabra en algún idioma («a», «y», «и»)."""
-    letter = (len(core) == 1 and core.lower() != core.upper()
-              and core not in ONE_LETTER_WORDS)
-    return core if letter else lookup(core)
+    """Traducción de un texto, salvo que sea una mayúscula sola (letras del
+    índice, la «B» de «B₁», el «I» de un número romano): queda igual. El modelo
+    no puede traducirla y respondía con una explicación (docstring, punto 18).
+    Vale para cualquier alfabeto con mayúsculas. Una minúscula sola puede ser
+    una palabra («a», «и», «w») y un carácter chino o árabe suelto también:
+    esos van al modelo, y si no logra traducirlos quedan igual
+    (cased_fragment)."""
+    return core if len(core) == 1 and core.isupper() else lookup(core)
+
+
+def cased_fragment(text: str) -> bool:
+    """¿Es un fragmento corto de un alfabeto con mayúsculas («th», «U-ewe»)?
+    Si el modelo no logra traducirlo ni en el reintento, queda igual y sin
+    marca de fallo (docstring, punto 18). En chino o japonés 8 caracteres son
+    una frase: ahí un fallo es un fallo de verdad y se reintenta."""
+    letters = [c for c in text if c.isalpha()]
+    return (len(text) <= UNTRANSLATABLE_MAX_CHARS
+            and all(c.lower() != c.upper() for c in letters))
 
 
 def take_drop_cap(target: Tag) -> Tag | None:
