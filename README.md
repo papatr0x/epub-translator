@@ -162,9 +162,10 @@ tradúcelo como «fotografiar» o «sacar/tomar fotos». Nunca como golpear, jug
 ### Glosario de nombres
 
 La primera vez que traduces un libro con Gemma 4, el script arma un glosario con los nombres
-de personas, dinastías y lugares que tienen una forma establecida en el idioma destino
-(«Maximilian» → «Maximiliano», «Vienna» → «Viena»), para que se escriban igual en todo el
-libro. Los nombres de personas modernas no se traducen. Tarda menos de un minuto.
+que tienen una forma establecida en el idioma destino, para que se escriban igual en todo el
+libro: reyes y nobles, papas y santos, dinastías y lugares («Maximilian» → «Maximiliano»,
+«Vienna» → «Viena»). Los personajes de ficción y las personas modernas no se traducen, ni
+los sustantivos comunes. Tarda menos de un minuto.
 
 El glosario queda en `work/<libro>/nombres_<src>-<tgt>.md`, con el mismo formato que las
 notas, y puedes corregirlo: al relanzar la traducción se rehacen solo los párrafos con los
@@ -277,8 +278,8 @@ Notas:
    las etiquetas originales, aunque el modelo haya cambiado algún marcador: al libro nunca
    llegan asteriscos. Los párrafos con links o notas al pie se traducen por fragmentos para
    no perderlos. La letra capital del comienzo de un capítulo (`<span class="dropcap">W</span>hat`)
-   se traduce junto con su palabra y después toma la primera letra de la traducción
-   («**¿Q**ué es…»). Una mayúscula sola (las letras del índice) no se manda al modelo, y un
+   se traduce junto con su palabra, y la traducción va sin esa decoración, que se veía mal
+   en los lectores. Una mayúscula sola (las letras del índice) no se manda al modelo, y un
    fragmento corto sin traducción posible (las letras subrayadas de un acróstico: «th», «aw»)
    queda igual en vez de contarse como error. En un párrafo por fragmentos, las letras marcadas
    dentro de una palabra (`station<u>ER</u>y`) quedan como en el original, y una palabra

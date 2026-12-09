@@ -178,16 +178,23 @@ Otras decisiones:
     traducir al comienzo de un párrafo.
     - La primera vez que se traduce un libro (con un modelo "chat"), se buscan
       las palabras con mayúscula que se repiten (name_candidates) y el modelo
-      da, en lotes de 50, la forma en el idioma destino de las que son nombres
-      de personas, dinastías o lugares con una forma establecida: reyes, papas
-      y santos se traducen; las personas modernas no.
+      da, en lotes de 20, la forma en el idioma destino de las que tienen una
+      forma establecida, con su tipo: rey o noble, papa o santo, dinastía o
+      lugar (NAME_KINDS). Solo se aceptan esos tipos y formas que empiezan con
+      mayúscula. Nunca personajes ni personas modernas: en una novela alemana
+      la primera versión renombraba a los personajes (Jakob → «Jacobo») y
+      metía sustantivos comunes, que en alemán van con mayúscula (Krone →
+      «corona»). Con lotes de 50 el modelo dejaba de revisar la lista a la
+      mitad («Francis Joseph» quedaba afuera); con 20 la recorre entera.
     - Se guarda en work/<libro>/nombres_<src>-<tgt>.md con el formato de las
       notas: cada párrafo recibe en su prompt solo los nombres que contiene y,
       como las notas son parte de la clave de caché, en un libro ya traducido
       se rehacen solo esos párrafos. El archivo se puede editar.
-    - El patrón no se aplica si sigue otra palabra con mayúscula: «Johann» →
-      «Juan» no toca a «Johann Fries», y «Otto» no toca a «Otto I», que tiene
-      su propia entrada.
+    - En personas, el patrón no se aplica si sigue otra palabra con mayúscula:
+      «Johann» → «Juan» no toca a «Johann Fries», y «Otto» no toca a «Otto I»,
+      que tiene su propia entrada. En lugares sí, porque en alemán el
+      sustantivo que sigue va con mayúscula («Westberlin CDU»): con esa
+      exclusión, 12 de 30 «Westberlin…» de una novela quedaban sin la nota.
     - Al armar el libro, enforce_names reemplaza la forma original que el
       modelo haya dejado pese a la nota (pasaba en ~1% de los párrafos, sobre
       todo con el nombre al comienzo).
@@ -197,10 +204,10 @@ Otras decisiones:
     en un párrafo por fragmentos el modelo recibía «W» y «hat is memory?».
     Con una letra sola no traduce, explica: «salida demasiado larga», y el
     libro quedaba con «W¿Qué es la memoria?». En modo "plain" la capital se
-    perdía o caía en otra letra igual del párrafo. Ahora se saca la capital,
-    se traduce la palabra completa y al aplicar la traducción la capital
-    recibe la primera letra del resultado (con el «¿» o la comilla que la
-    preceda). Sin traducción el bloque queda idéntico al original.
+    perdía o caía en otra letra igual del párrafo. Ahora se saca la capital y
+    se traduce la palabra completa. La traducción va sin la capital: la letra
+    grande flotando a la izquierda se veía mal en los lectores (y con «¿Q» o
+    «—¿Y» todavía peor). Sin traducción el bloque queda idéntico al original.
     Solo cuenta una mayúscula al comienzo del bloque y fuera de links y
     superíndices: una marca de nota (<sup>a</sup>Department) no es una capital.
     Un texto de hasta 8 caracteres de un alfabeto con mayúsculas que el modelo
@@ -348,19 +355,26 @@ QUOTE_CHARS = set("«»„“”‚‘’‹›\"'")
 # Glosario de nombres (docstring, punto 17)
 NAMES_SYSTEM_PROMPT = (
     "You prepare a glossary of names for translating a book from {src} to {tgt}. The user "
-    "lists capitalized words from the book, each with a short example of its use. For each "
-    "one that is the name of a person, dynasty or place and has an established {tgt} form "
-    "different from the original, give that form: the one a {tgt} historian would use for "
-    "monarchs, members of royal and noble houses, popes and saints (Maximilian → Maximiliano), "
-    "and the usual {tgt} name of places (Vienna → Viena). Keep the regnal number. Use "
-    "one form for all spellings of the same name and inside longer names (Sigismund, "
-    "Siegmund → Segismundo; Pressburg, Peace of Pressburg → Presburgo, Paz de Presburgo). Skip "
-    "names of modern people, names without an established {tgt} form and words that are not "
-    "names. A first name used alone (Ferdinand, Leopold) refers to a ruler or noble: give "
-    "its form even if modern people share it, because a name followed by a surname is "
-    "never changed. Reply only "
-    "with lines in the form: original => {tgt} form")
-NAMES_PER_PROMPT = 50
+    "lists capitalized words from the book, each with a short example of its use. Check "
+    "every word of the list, to the last one, and include only the names that have an "
+    "established {tgt} form different from the original:\n"
+    "- ruler: a monarch or a member of a royal or noble house, as a {tgt} historian would "
+    "write it (Maximilian → Maximiliano). Keep the regnal number. A first name used alone "
+    "counts only if the example shows it refers to such a person.\n"
+    "- saint: a pope, saint or biblical figure.\n"
+    "- dynasty: a royal or noble house.\n"
+    "- place: a country, region, city, river or landmark with its usual {tgt} name "
+    "(Vienna → Viena).\n"
+    "Judge each word by its example: if it shows a fictional character or an ordinary or "
+    "modern person, skip the word even if a saint or monarch had the same name. Never "
+    "include fictional characters, ordinary or modern people (their first names are "
+    "never translated), surnames, titles such as Mr or Frau, companies, institutions, "
+    "works, events, common nouns, adjectives, demonyms or inflected forms. Use one form "
+    "for all spellings of the same name and inside longer names (Sigismund, Siegmund → "
+    "Segismundo). Reply only with lines in the form: original => {tgt} form | kind")
+# Tipos de nombre que se aceptan en el glosario (el modelo los indica en cada línea)
+NAME_KINDS = {"ruler", "saint", "dynasty", "place"}
+NAMES_PER_PROMPT = 20
 LANG_NAMES = {"de": "German", "en": "English", "es": "Spanish", "fr": "French",
               "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "pl": "Polish",
               "ru": "Russian", "ca": "Catalan", "sv": "Swedish", "da": "Danish"}
@@ -1388,11 +1402,9 @@ def take_drop_cap(target: Tag) -> Tag | None:
 
 
 def put_drop_cap(target: Tag, cap: Tag):
-    """Devuelve la capital al bloque con el primer carácter del texto (ya
-    traducido o no) y los signos de apertura que lo preceden: «¿Q» en
-    «¿Qué es…», «1» en «1874 comenzó…». Los signos van dentro porque la capital
-    flota a la izquierda: fuera de ella se verían después de la letra.
-    Si el bloque no se tradujo, queda exactamente como el original."""
+    """Devuelve la capital a un bloque sin traducir (o traducido solo en
+    parte), con el primer carácter del texto y los signos de apertura que lo
+    preceden. Si el bloque no se tradujo, queda exactamente como el original."""
     for s in target.find_all(string=True):
         if type(s) is not NavigableString or is_skipped(s):
             continue
@@ -1546,7 +1558,10 @@ def translate_block(block: Tag, lookup: Lookup, soup) -> bool:
                                              NavigableString(trail)) if x])
                 s = middle
             ok &= translate_string(s, lookup, soup)
-    if cap is not None:
+    # La traducción va sin la capital: su letra grande flotando a la izquierda
+    # se veía mal en los lectores (docstring, punto 18). Sin traducción, el
+    # bloque vuelve a quedar como el original, con su capital.
+    if cap is not None and not ok:
         put_drop_cap(target, cap)
     return ok
 
@@ -1875,16 +1890,39 @@ def build_names_glossary(tr: "Translator", input_epub: Path, src_lang: str, tgt_
     chunks = ["\n".join(f"- {n}: {c}" for n, c in candidates[i:i + NAMES_PER_PROMPT])
               for i in range(0, len(candidates), NAMES_PER_PROMPT)]
     found: dict[str, str] = {}
+    kinds: dict[str, str] = {}
 
     def save(chunk: str, result: str, problem: bool):
         if problem:
             return
         for line in result.splitlines():
-            m = re.match(r"\s*[-*]?\s*(.+?)\s*=>\s*(.+?)\s*$", line)
-            if m and m.group(1) in known and m.group(2) != m.group(1):
-                found[m.group(1)] = m.group(2).strip("«»\"")
+            m = re.match(r"\s*[-*]?\s*(.+?)\s*=>\s*(.+?)\s*\|\s*(\w+)\s*$", line)
+            if not m or m.group(1) not in known or m.group(3).lower() not in NAME_KINDS:
+                continue
+            original, form = m.group(1), m.group(2).strip("«»\"")
+            # Un nombre empieza con mayúscula en cualquier alfabeto que la tenga:
+            # «la señora Staiser» o «el Bronx» no son una forma establecida
+            first = next((c for c in form if c.isalpha()), "")
+            if form != original and not (cased_letter(first) and first.islower()):
+                found[original] = form
+                kinds[original] = m.group(3).lower()
 
     tr.translate_many(chunks, set(), system=NAMES_SYSTEM_PROMPT, save=save)
+    # Un nombre de pila (rey o santo según el modelo) que el libro también usa
+    # con apellido («Judith Sportz»)
+    # es un personaje si el modelo rechazó la forma completa y ninguna entrada
+    # aceptada lo contiene («Ferdinand» se queda: «Ferdinand I» está aceptado).
+    # El modelo a veces lo tomaba por una santa o un rey (Judith → «Judit»).
+    rejected = known - found.keys()
+    characters = []
+    for name in [n for n in found if " " not in n and kinds[n] in ("ruler", "saint")]:
+        word = re.compile(rf"\b{re.escape(name)}\b")
+        if (any(r.startswith(name + " ") for r in rejected)
+                and not any(o != name and word.search(o) for o in found)):
+            characters.append(f"{name} → {found.pop(name)}")
+    if characters:
+        print(f"[names] Descartados (el libro los usa con apellido): {', '.join(characters)}",
+              flush=True)
     order = {n: i for i, (n, _) in enumerate(candidates)}
     lines = [f"# Nombres de «{input_epub.stem}» ({src_lang} → {tgt_lang})", "",
              "Generado por translate_epub.py la primera vez que se tradujo el libro.",
@@ -1893,13 +1931,19 @@ def build_names_glossary(tr: "Translator", input_epub: Path, src_lang: str, tgt_
              "párrafos con los nombres cambiados. Si borras este archivo se vuelve a",
              "generar; si lo dejas vacío (sin entradas), no se usa.", ""]
     for name in sorted(found, key=order.get):
-        # Sin mayúscula detrás: «Otto» no debe aplicarse a «Otto Bauer» ni a
-        # «Otto I», que tienen su propia entrada (o se dejan como están).
-        lines += [f"## \\b{re.escape(name)}\\b(?!(?-i:\\s+[A-Z]))",
-                  f"Escribe «{name}» siempre como «{found[name]}».", ""]
+        # Personas: sin mayúscula detrás, para que «Otto» no se aplique a «Otto
+        # Bauer» ni a «Otto I», que tienen su propia entrada (o se dejan como
+        # están). Lugares y dinastías: también seguidos de mayúscula, porque en
+        # alemán el sustantivo que sigue la lleva («Westberlin CDU»). Las formas
+        # derivadas («Westberliner») no: «Rom» tocaría «Roman» (novela).
+        if kinds[name] in ("ruler", "saint"):
+            pattern = f"\\b{re.escape(name)}\\b(?!(?-i:\\s+[A-Z]))"
+        else:
+            pattern = f"\\b{re.escape(name)}\\b"
+        lines += [f"## {pattern}", f"Escribe «{name}» siempre como «{found[name]}».", ""]
     path = names_path(input_epub, src_lang, tgt_lang)
     path.write_text("\n".join(lines), encoding="utf-8")
-    print(f"[names] {len(found)} nombres en {path.relative_to(SCRIPT_DIR)}", flush=True)
+    print(f"[names] {len(found)} nombres en {path}", flush=True)
     return path
 
 
