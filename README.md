@@ -277,6 +277,10 @@ Notas:
    con una clase de CSS (`<span class="italic">`) pasa a `<i>` y se unen cursivas pegadas.
    Una comparación del formato de cada letra antes y después garantiza que el libro se vea
    igual; si no coincide, ese capítulo queda como estaba.
+   Si el libro se hizo desde un PDF (números de página y cabeceras en medio del texto,
+   párrafos cortados en cada página), se quitan los números y cabeceras de página y se
+   vuelven a unir los párrafos y las palabras que el corte partió. Esto sí cambia lo que se
+   ve, para mejor; lo que el PDF perdió no se puede recuperar.
 2. **Formato:** la cursiva y la negrita viajan como Markdown (`*x*`, `**x**`), que el modelo
    respeta mucho mejor que las etiquetas HTML. Al volver, el Markdown se convierte otra vez en
    las etiquetas originales, aunque el modelo haya cambiado algún marcador: al libro nunca
