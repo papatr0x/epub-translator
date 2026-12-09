@@ -276,7 +276,9 @@ Notas:
    respeta mucho mejor que las etiquetas HTML. Al volver, el Markdown se convierte otra vez en
    las etiquetas originales, aunque el modelo haya cambiado algún marcador: al libro nunca
    llegan asteriscos. Los párrafos con links o notas al pie se traducen por fragmentos para
-   no perderlos.
+   no perderlos. La letra capital del comienzo de un capítulo (`<span class="dropcap">W</span>hat`)
+   se traduce junto con su palabra y después toma la primera letra de la traducción
+   («**¿Q**ué es…»). Una letra sola (las del índice) no se manda al modelo.
 3. **Validación:** si una salida entra en bucle, se corta o es una "explicación" en vez de una
    traducción, se reintenta con penalización de repetición y el doble de margen. Si vuelve a
    fallar, se conserva el texto original, queda anotado en el log y se reintenta la próxima

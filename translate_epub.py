@@ -192,6 +192,21 @@ Otras decisiones:
       modelo haya dejado pese a la nota (pasaba en ~1% de los párrafos, sobre
       todo con el nombre al comienzo).
 
+18. Letras capitales y letras solas  (take_drop_cap, put_drop_cap, lookup_core)
+    Una capital (<span class="dropcap">W</span>hat) partía la primera palabra:
+    en un párrafo por fragmentos el modelo recibía «W» y «hat is memory?».
+    Con una letra sola no traduce, explica: «salida demasiado larga», y el
+    libro quedaba con «W¿Qué es la memoria?». En modo "plain" la capital se
+    perdía o caía en otra letra igual del párrafo. Ahora se saca la capital,
+    se traduce la palabra completa y al aplicar la traducción la capital
+    recibe la primera letra del resultado (con el «¿» o la comilla que la
+    preceda). Sin traducción el bloque queda idéntico al original.
+    Solo cuenta una mayúscula al comienzo del bloque y fuera de links y
+    superíndices: una marca de nota (<sup>a</sup>Department) no es una capital.
+    Una letra sola (letras del índice, la «B» de «B₁») no se manda al modelo:
+    queda igual. Sí se mandan un carácter chino o japonés suelto y las
+    minúsculas que son una palabra en algún idioma («a», «y», «и»).
+
 Uso:
     .venv/bin/python translate_epub.py <entrada.epub> --src <idioma> [--tgt es] [--batch 32] [-q]
 
@@ -1268,7 +1283,7 @@ def translate_string(node: NavigableString, lookup: Lookup, soup=None) -> bool:
     # Solo el núcleo va al modelo (que recorta espacios); los espacios del borde
     # se reponen, así no se pegan palabras con la etiqueta vecina.
     lead, core, trail = split_ws(str(node))
-    result = lookup(core)
+    result = lookup_core(core, lookup)
     if result is None:
         return False
     text = lead + keep_edge_punctuation(core, result) + trail
@@ -1282,25 +1297,105 @@ def translate_string(node: NavigableString, lookup: Lookup, soup=None) -> bool:
     return True
 
 
+DROP_CAP_CLASS = re.compile(r"drop|initial|lettrine", re.IGNORECASE)
+# Minúsculas que son una palabra en algún idioma (a, y, o, e, и, в, w, z...):
+# sueltas sí se mandan al modelo (lookup_core)
+ONE_LETTER_WORDS = set("aeiouyàáâèéêìíòóôùúåиовскуяаіwz")
+
+
+def lookup_core(core: str, lookup: Lookup) -> str | None:
+    """Traducción de un texto, salvo que sea una letra sola (letras del índice,
+    la «B» de «B₁»): esas no se traducen, quedan igual. El modelo no puede
+    traducirlas y respondía con una explicación (docstring, punto 18).
+    Solo letras con mayúscula y minúscula: un carácter chino o japonés suelto
+    es una palabra y sí se traduce, igual que las minúsculas que son una
+    palabra en algún idioma («a», «y», «и»)."""
+    letter = (len(core) == 1 and core.lower() != core.upper()
+              and core not in ONE_LETTER_WORDS)
+    return core if letter else lookup(core)
+
+
+def take_drop_cap(target: Tag) -> Tag | None:
+    """Saca la letra capital del comienzo del bloque y la une al resto de su
+    palabra (docstring, punto 18). Devuelve el elemento de la capital, o None.
+
+    Capital = elemento inline con una sola letra mayúscula (y, si acaso, el
+    signo que la abre: “W), sin texto antes en el bloque y pegado (sin espacio)
+    al texto siguiente: <span class="dropcap">W</span>hat.
+    Seguida de un espacio («A number…») solo cuenta si su clase lo dice
+    (dropcap, initial...): sin eso podría ser un rótulo (<b>A</b> Primera
+    opción). No cuentan las letras sueltas en medio del párrafo (acrósticos),
+    las minúsculas ni las marcas de nota (<sup>a</sup>Department)."""
+    strings = [s for s in target.find_all(string=True)
+               if type(s) is NavigableString and s.strip() and not is_skipped(s)]
+    if len(strings) < 2 or not re.fullmatch(r"\s*[^\w\s]{0,2}[^\W\d_]", strings[0]):
+        return None
+    first = strings[0]
+    letter = first.strip()
+    # Texto que sigue a la capital: puede ser solo espacio (un salto de línea
+    # entre la capital y el elemento con el resto de la palabra)
+    after = first.find_next(string=True)
+    if (not letter[-1].isupper() or first.parent is target
+            or type(after) is not NavigableString or is_skipped(after)):
+        return None
+    cap = first.parent
+    while cap.parent is not target and cap.parent.get_text().strip() == letter:
+        cap = cap.parent
+    # Dentro de la capital puede haber un ancla vacía (marcador de página)
+    chain = [t for t in [cap, *cap.find_all(True)] if t is cap or not is_anchor(t)]
+    if any(t.name not in INLINE_TAGS or t.name in PRESERVE_TAGS for t in chain):
+        return None
+    if not after[:1].isalpha():
+        classes = " ".join(c for t in chain for c in t.get("class", []))
+        if not (after[:1].isspace() and DROP_CAP_CLASS.search(classes)):
+            return None
+    cap.extract()
+    after.replace_with(NavigableString(letter + after))
+    return cap
+
+
+def put_drop_cap(target: Tag, cap: Tag):
+    """Devuelve la capital al bloque con el primer carácter del texto (ya
+    traducido o no) y los signos de apertura que lo preceden: «¿Q» en
+    «¿Qué es…», «1» en «1874 comenzó…». Los signos van dentro porque la capital
+    flota a la izquierda: fuera de ella se verían después de la letra.
+    Si el bloque no se tradujo, queda exactamente como el original."""
+    for s in target.find_all(string=True):
+        if type(s) is not NavigableString or is_skipped(s):
+            continue
+        m = re.match(r"(\s*)([^\w\s]*\w)", s)
+        if not m:
+            continue
+        inner = next(x for x in cap.find_all(string=True) if x.strip())
+        inner.replace_with(NavigableString(m.group(2)))
+        parts = [NavigableString(m.group(1)), cap, NavigableString(s[m.end():])]
+        s.replace_with(*[x for x in parts if not isinstance(x, NavigableString) or x])
+        return
+    # Sin texto donde ponerla (no debería pasar): se pierde solo el estilo
+
+
 def translate_block(block: Tag, lookup: Lookup, soup) -> bool:
     """Aplica la traducción a un bloque. `lookup(texto)` devuelve la traducción
     o None si todavía no existe (en ese caso el bloque queda sin cambios).
     Devuelve True si el bloque quedó completamente traducido."""
     target = unwrap_target(block)
+    cap = take_drop_cap(target)
     mode = block_mode(target)
     if mode in ("md", "plain"):
         source = encode_md(target) if mode == "md" else target.get_text()
         lead, core, trail = split_ws(source)
-        result = lookup(core)
-        if result is None:
-            return False
-        fill_block(target, lead + result + trail, soup,
-                   source_has_stars="*" in target.get_text())
-        return True
-    ok = True
-    for s in [s for s in target.find_all(string=True)
-              if type(s) is NavigableString and has_letters(s) and not is_skipped(s)]:
-        ok &= translate_string(s, lookup, soup)
+        result = lookup_core(core, lookup)
+        ok = result is not None
+        if ok:
+            fill_block(target, lead + result + trail, soup,
+                       source_has_stars="*" in target.get_text())
+    else:
+        ok = True
+        for s in [s for s in target.find_all(string=True)
+                  if type(s) is NavigableString and has_letters(s) and not is_skipped(s)]:
+            ok &= translate_string(s, lookup, soup)
+    if cap is not None:
+        put_drop_cap(target, cap)
     return ok
 
 
@@ -1764,7 +1859,7 @@ def run(input_epub: Path, src_lang: str, tgt_lang: str, ask: bool = True) -> boo
 
             # Título del libro y títulos del índice primero (cortos, útiles en un parcial)
             for t in title_texts + ncx_texts:
-                lookup(t)
+                lookup_core(t, lookup)
             total = incomplete = 0
             for f in html_files:
                 _, _, n, inc = apply_translations(f, lookup)
