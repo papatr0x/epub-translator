@@ -272,12 +272,17 @@ Notas:
 ## Cómo funciona
 
 1. **Unidades:** cada párrafo, título o celda es una unidad. Traducir el párrafo completo le
-   da contexto al modelo, y reemplazar solo su texto conserva el HTML original.
+   da contexto al modelo, y reemplazar solo su texto conserva el HTML original. Antes, cada
+   capítulo se simplifica sin cambiar cómo se ve: se quitan ids que nada usa, la cursiva hecha
+   con una clase de CSS (`<span class="italic">`) pasa a `<i>` y se unen cursivas pegadas.
+   Una comparación del formato de cada letra antes y después garantiza que el libro se vea
+   igual; si no coincide, ese capítulo queda como estaba.
 2. **Formato:** la cursiva y la negrita viajan como Markdown (`*x*`, `**x**`), que el modelo
    respeta mucho mejor que las etiquetas HTML. Al volver, el Markdown se convierte otra vez en
    las etiquetas originales, aunque el modelo haya cambiado algún marcador: al libro nunca
-   llegan asteriscos. Los párrafos con links o notas al pie se traducen por fragmentos para
-   no perderlos. La letra capital del comienzo de un capítulo (`<span class="dropcap">W</span>hat`)
+   llegan asteriscos. Los links, las llamadas a notas y los saltos de línea van dentro del
+   texto como `[texto](1)` y después vuelven a ser lo que eran, así el párrafo se traduce
+   entero; si el modelo pierde alguno, ese párrafo se traduce por fragmentos. La letra capital del comienzo de un capítulo (`<span class="dropcap">W</span>hat`)
    se traduce junto con su palabra, y la traducción va sin esa decoración, que se veía mal
    en los lectores. Una mayúscula sola (las letras del índice) no se manda al modelo, y un
    fragmento corto sin traducción posible (las letras subrayadas de un acróstico: «th», «aw»)

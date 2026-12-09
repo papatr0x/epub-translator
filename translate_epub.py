@@ -226,6 +226,42 @@ Otras decisiones:
     Todas estas reglas dependen del alfabeto (mayúsculas, espacios, signos),
     no del idioma: valen para cualquier idioma origen y destino.
 
+19. Links, notas y saltos de línea como marcadores  (block_links, put_links)
+    Un link, una llamada a nota o un <br> dentro de un párrafo obligaban a
+    traducirlo por fragmentos, y los cortes no caían solo ahí: también en
+    cada cursiva. El modelo recibía trozos de oración y marcaba el corte con
+    «...» («una especie de *cosa* ...que poseen»), o traducía la cursiva
+    suelta («las técnicas no... *reemplazar*»). En un libro con referencias
+    internas era el 62% de los párrafos. Ahora van en el texto como
+    [texto](n): el modelo traduce el texto de un link y deja igual los
+    números, las llamadas a notas y el ↵ de un <br>; después cada marcador
+    vuelve a ser su elemento, con sus atributos. Si el modelo pierde o repite
+    un marcador, ese párrafo se traduce por fragmentos en la ronda siguiente.
+    Si inventa uno que el original no tiene (pasó en un párrafo sin links,
+    inducido por la instrucción del prompt), drop_extra_links lo deja como
+    texto.
+    Siguen por fragmentos los párrafos con un <span> que contiene otros
+    elementos (no se podría reponer) y los que tienen letras marcadas de una
+    mnemotecnia (punto 18). En modo fragmentos, drop_cut_marks quita los
+    «...» que el modelo agrega en el borde de un trozo.
+
+20. Normalización del HTML  (normalize_html, book_style)
+    Lo que importa conservar es cómo se ve el libro, no su HTML. Antes de
+    buscar las unidades, cada capítulo se simplifica:
+    - ids que ningún link ni el CSS usa (y <a> vacíos que quedan sin nada):
+      cada uno obligaba a traducir su párrafo por fragmentos;
+    - cursiva o negrita hecha con una clase (<span class="italic">) pasa a
+      <i class="italic">: se ve igual y viaja como *x*. Antes ese formato se
+      perdía en la traducción si el texto cambiaba (en un libro, 87 de 279);
+    - <span> sin atributos se quitan; cursivas pegadas se unen.
+    Una clase cuenta como cursiva solo si sus reglas son «.x» o «span.x» y no
+    hacen más que poner cursiva o negrita (si no, al cambiar la etiqueta
+    podría dejar de aplicarse otra propiedad). Para comprobarlo se compara
+    una firma visual antes y después: cada carácter visible con su formato
+    (cursiva, negrita, link, superíndice). Si cambia, el capítulo queda como
+    el original. La normalización ocurre al leer el HTML (apply_translations),
+    así que traducir y armar ven siempre lo mismo y work/<libro>/src no se toca.
+
 Uso:
     .venv/bin/python translate_epub.py <entrada.epub> --src <idioma> [--tgt es] [--batch 32] [-q]
 
@@ -241,6 +277,7 @@ import argparse
 import collections
 import copy
 import difflib
+import functools
 import hashlib
 import json
 import os
@@ -338,6 +375,12 @@ CHAT_SYSTEM_PROMPT = (
     "idioms by their meaning, not word for word. Use the {tgt} quotation marks and "
     "punctuation conventions{quotes}. Keep the Markdown emphasis markers (*x*, **x**) "
     "around the corresponding words, and do not add markers that are not in the text. "
+    "Keep every link marker [text](n) exactly once, with its number, translating only "
+    "the text inside the brackets; leave numbers and ↵ inside the brackets as they are. "
+    "The text may be a fragment, a heading, a list item or a made-up phrase used as a "
+    "memory aid: translate exactly what it says, word for word if it makes no sense, "
+    "or copy it unchanged if it cannot be translated. Never ask for more text, never "
+    "say you do not understand, and never add words or events that are not in it. "
     "Reply only with the translation, without comments, notes or surrounding quotes.")
 # Convenciones de diálogo y comillas por idioma destino, para CHAT_SYSTEM_PROMPT
 TARGET_QUOTES = {"es": (
@@ -925,6 +968,10 @@ def output_problem(src: str, out: str) -> str | None:
       evita falsos positivos en textos cortos. Crece con el largo del original
       (10 + 4 por carácter, hasta 50): con un margen fijo, «th» → «Please
       provide the text you would like me to translate.» (55) pasaba.
+    Un relleno apenas más largo que el original («And these:» → «Please
+    provide…») no se puede distinguir así sin marcar traducciones buenas (los
+    compuestos alemanes dan 3-4 palabras por una): lo evita el prompt, que pide
+    traducir o copiar los fragmentos sin sentido en vez de pedir más texto.
     Se usa al generar y también al leer la caché, para corregir entradas malas
     de ejecuciones anteriores. Sobre las 3237 traducciones del libro de prueba
     marcó solo los 3 casos malos reales.
@@ -1056,6 +1103,64 @@ def insert_at(target: Tag, element: Tag, ratio: float):
     target.append(element)
 
 
+# Links y llamadas a notas dentro de un párrafo que se traduce entero: van
+# como [texto](n) y después se reponen (docstring, punto 19)
+LINK_RE = re.compile(r"\[([^\[\]]*)\]\((\d+)\)")
+
+
+def link_kind(tag: Tag) -> str | None:
+    """"keep" si el elemento se repone tal cual (llamada a nota, número de
+    página: sin letras), "text" si es un link cuyo texto se traduce, None si
+    obliga a traducir el bloque por fragmentos."""
+    if is_anchor(tag):
+        return None
+    if tag.name in ("a", "sup", "sub", "br") and not has_letters(tag.get_text()):
+        return "keep"
+    if tag.name == "a" and tag.has_attr("href") and tag.find(True) is None:
+        return "text"
+    return None
+
+
+def block_links(target: Tag) -> list[Tag]:
+    """Links y llamadas a notas del bloque (los más externos), en orden."""
+    found: list[Tag] = []
+    seen: set[int] = set()
+    for t in target.find_all(True):
+        if any(id(p) in seen for p in t.parents):
+            continue
+        if not link_kind(t):
+            continue
+        # Un <br> dentro de un <span> con clase haría perder el span (el texto
+        # traducido ya no coincide para restore_inline): ese párrafo sigue
+        # por fragmentos
+        if t.name == "br" and any(p.name not in MD_TAGS for p in t.parents
+                                  if p is not target and target in p.parents):
+            continue
+        found.append(t)
+        seen.add(id(t))
+    return found
+
+
+def drop_extra_links(source: str, result: str) -> str:
+    """Deja como texto los marcadores [x](n) que el original no tiene: a veces
+    el modelo inventa uno en un párrafo sin links (lo induce la instrucción del
+    prompt). Un marcador repetido también: vale el primero."""
+    wanted = collections.Counter(m.group(2) for m in LINK_RE.finditer(source))
+
+    def keep(m: re.Match) -> str:
+        if wanted[m.group(2)]:
+            wanted[m.group(2)] -= 1
+            return m.group(0)
+        return m.group(1)
+    return LINK_RE.sub(keep, result)
+
+
+def same_links(source: str, result: str) -> bool:
+    """¿La traducción tiene cada marcador [x](n) del original exactamente una vez?"""
+    return (sorted(m.group(2) for m in LINK_RE.finditer(source))
+            == sorted(m.group(2) for m in LINK_RE.finditer(result)))
+
+
 def block_mode(target: Tag) -> str:
     """Elige la estrategia del bloque: "md", "plain" o "nodes" (ver arriba).
 
@@ -1063,15 +1168,31 @@ def block_mode(target: Tag) -> str:
     con texto), porque traduce peor: cada fragmento llega al modelo sin
     contexto. Las anclas vacías (marcadores de página) no cuentan: se sacan
     antes de traducir y se reinsertan después en la posición equivalente. Un
-    texto que ya tiene "*" no puede usar Markdown (sería ambiguo)."""
+    texto que ya tiene "*" no puede usar Markdown (sería ambiguo). Los links
+    simples y las llamadas a notas tampoco cuentan: van como [x](n) en el
+    texto (docstring, punto 19)."""
     anchors = {id(a) for a in target.find_all(True) if is_anchor(a)}
+    links = {id(a) for a in block_links(target)}
+    skip = anchors | links
     for t in target.find_all(True):
-        if id(t) in anchors or any(id(p) in anchors for p in t.parents):
+        if id(t) in skip or any(id(p) in skip for p in t.parents):
             continue
         if t.name not in INLINE_TAGS or t.name in PRESERVE_TAGS or t.has_attr("id"):
             return "nodes"
     if any(type(c) is not NavigableString for c in target.find_all(string=True)):
         return "nodes"  # comentarios, CDATA...
+    if links:
+        # Un span con otros elementos adentro no se puede recuperar después de
+        # traducir (restore_inline solo repone elementos sin hijos): ese bloque
+        # sigue por fragmentos, como antes de los marcadores
+        nested = any(t.name not in MD_TAGS and id(t) not in skip and t.find(True)
+                     and not any(id(p) in skip for p in t.parents)
+                     for t in target.find_all(True))
+        # Las letras marcadas de una mnemotecnia («<u>R</u>ichard») también:
+        # las conserva el modo por fragmentos (docstring, punto 18)
+        text = target.get_text()
+        return ("nodes" if nested or format_pieces(target) or any(c in text for c in "*[]")
+                else "md")
     if any(t.name in MD_TAGS for t in target.find_all(True)):
         return "plain" if "*" in target.get_text() else "md"
     return "plain"
@@ -1082,17 +1203,37 @@ def md_elements(target: Tag) -> list[Tag]:
             if t.name in MD_TAGS and t.get_text().strip()]
 
 
+def plain_text(target: Tag) -> str:
+    """Texto del bloque sin el de sus anclas (un <span> con solo espacios de
+    sangría cuenta como ancla: fill_block lo repone aparte, y su texto salía
+    duplicado)."""
+    anchors = [a for a, _ in anchors_in(target)]
+    return "".join(str(s) for s in target.find_all(string=True)
+                   if not any(p in anchors for p in s.parents))
+
+
 def encode_md(target: Tag) -> str:
     """Texto del bloque con cursiva/negrita como *x* / **x**.
 
     Los espacios del borde del elemento quedan fuera de los marcadores
     ("* Hotel*" no es Markdown válido y el modelo lo rompería). Los inline
     que no son de MD_TAGS (span, u, ...) se vuelven transparentes: su texto
-    se traduce y restore_inline() intenta recuperar el elemento después."""
+    se traduce y restore_inline() intenta recuperar el elemento después.
+    Los links y llamadas a notas van como [texto](n), numerados desde 1."""
+    links = {id(t): n for n, t in enumerate(block_links(target), 1)}
+
     def walk(node) -> str:
         parts = []
         for child in node.children:
-            if isinstance(child, Tag):
+            if isinstance(child, Tag) and is_anchor(child):
+                continue  # se saca y se repone aparte (fill_block): su texto no va
+            if isinstance(child, Tag) and id(child) in links:
+                # Un salto de línea va como [↵](n): con el texto vacío el modelo
+                # lo descartaba
+                text = "↵" if child.name == "br" else child.get_text()
+                lead, core, trail = split_ws(re.sub(r"\s+", " ", text))
+                parts.append(f"{lead}[{core}]({links[id(child)]}){trail}")
+            elif isinstance(child, Tag):
                 inner = walk(child)
                 if child.name in MD_TAGS and child.get_text().strip():
                     lead, core, trail = split_ws(inner)
@@ -1107,6 +1248,7 @@ def encode_md(target: Tag) -> str:
 
 
 MD_RE = re.compile(r"\*\*|\*")
+MD_RUN_RE = re.compile(r"\*+")
 
 
 def parse_md(text: str) -> list | None:
@@ -1115,17 +1257,23 @@ def parse_md(text: str) -> list | None:
     root: list = []
     stack: list[tuple[str, list]] = [("", root)]
     pos = 0
-    for m in MD_RE.finditer(text):
+    for m in MD_RUN_RE.finditer(text):
         if text[pos:m.start()]:
             stack[-1][1].append(text[pos:m.start()])
         pos = m.end()
-        mark = m.group(0)
-        if stack[-1][0] == mark:
-            stack[-2][1].append(stack.pop())
-        elif any(open_mark == mark for open_mark, _ in stack[1:]):
-            return None
-        else:
-            stack.append((mark, []))
+        # «***» es negrita y cursiva juntas: al cerrar, primero la que se abrió
+        # última («***a***» de <b><i>a</i></b>)
+        run = len(m.group(0))
+        marks = ["**"] * (run // 2) + ["*"] * (run % 2)
+        if run % 2 and stack[-1][0] == "*":
+            marks = ["*"] + marks[:-1]
+        for mark in marks:
+            if stack[-1][0] == mark:
+                stack[-2][1].append(stack.pop())
+            elif any(open_mark == mark for open_mark, _ in stack[1:]):
+                return None
+            else:
+                stack.append((mark, []))
     if text[pos:]:
         stack[-1][1].append(text[pos:])
     return root if len(stack) == 1 else None
@@ -1233,18 +1381,25 @@ def fill_block(target: Tag, text: str, soup, source_has_stars: bool):
     Si el original no tenía asteriscos, los de la salida son Markdown (nuestro
     o agregado por el modelo) y se convierten en etiquetas; si los tenía (p. ej.
     marcas de notas al pie), se dejan como texto."""
-    elements = md_elements(target)
-    originals = leaf_inline(target)
+    links = block_links(target)
+    in_link = {id(t) for a in links for t in [a, *a.find_all(True)]}
+    elements = [t for t in md_elements(target) if id(t) not in in_link]
+    originals = [t for t in leaf_inline(target) if id(t) not in in_link]
     anchors = anchors_in(target)
     for anchor, _ in anchors:
         anchor.extract()
+    for link in links:
+        link.extract()
     if source_has_stars:
         nodes, used = [NavigableString(text)], set()
     else:
+        # Una cursiva dentro del texto de un link partiría su marcador
+        text = LINK_RE.sub(lambda m: f"[{MD_RE.sub('', m.group(1))}]({m.group(2)})", text)
         nodes, used = md_to_nodes(text, soup, elements)
     target.clear()
     for n in nodes:
         target.append(n)
+    put_links(target, links)
     restore_inline(target, [(t.name, dict(t.attrs), t.get_text())
                             for t in originals if id(t) not in used], soup)
     # Marcadores de página y anclas: en la misma posición relativa del texto.
@@ -1253,6 +1408,28 @@ def fill_block(target: Tag, text: str, soup, source_has_stars: bool):
     # desde PDF, 23% de los párrafos tenían uno).
     for anchor, ratio in anchors:
         insert_at(target, anchor, ratio)
+
+
+def put_links(target: Tag, links: list[Tag]):
+    """Reemplaza cada marcador [x](n) por el link n: con el texto traducido x,
+    o tal cual si es una llamada a nota o un número (link_kind "keep")."""
+    if not links:
+        return
+    for node in [s for s in target.find_all(string=True) if type(s) is NavigableString]:
+        text = str(node)
+        parts, pos = [], 0
+        for m in LINK_RE.finditer(text):
+            n = int(m.group(2))
+            if not 1 <= n <= len(links):
+                continue
+            link = links[n - 1]
+            if link_kind(link) == "text":
+                link.string = m.group(1)
+            parts += [NavigableString(text[pos:m.start()]), link]
+            pos = m.end()
+        if parts:
+            parts.append(NavigableString(text[pos:]))
+            node.replace_with(*[x for x in parts if not isinstance(x, NavigableString) or x])
 
 
 def keep_edge_punctuation(source: str, result: str) -> str:
@@ -1274,6 +1451,22 @@ def keep_edge_punctuation(source: str, result: str) -> str:
     if trail and not result.endswith(trail.group(0).strip()) and not (
             trail.group(0).strip() in QUOTE_CHARS and result.rstrip()[-1:] in QUOTE_CHARS):
         result = result.rstrip() + trail.group(0)
+    return result
+
+
+CUT_START_RE = re.compile(r"^\s*(?:\.\.\.|…)\s*")
+CUT_END_RE = re.compile(r"\s*(?:\.\.\.|…)(?=[?!»”’\"')\]]*\s*$)")
+
+
+def drop_cut_marks(source: str, result: str) -> str:
+    """Quita los puntos suspensivos que el modelo agrega en el borde de un
+    fragmento para marcar que la oración sigue en otro («una especie de *cosa*
+    ...que poseen», «(véase mito 7); ...o dicen»). Solo si el original no los
+    tiene en ese borde."""
+    if not CUT_START_RE.match(source):
+        result = CUT_START_RE.sub("", result, count=1)
+    if not CUT_END_RE.search(source):
+        result = CUT_END_RE.sub("", result, count=1)
     return result
 
 
@@ -1327,6 +1520,7 @@ def translate_string(node: NavigableString, lookup: Lookup, soup=None) -> bool:
     result = lookup_core(core, lookup)
     if result is None:
         return False
+    result = drop_extra_links(core, drop_cut_marks(core, result))
     text = lead + keep_edge_punctuation(core, result) + trail
     if "*" in str(node) or not MD_RE.search(result):
         node.replace_with(NavigableString(text))
@@ -1531,14 +1725,21 @@ def translate_block(block: Tag, lookup: Lookup, soup) -> bool:
         join_split_words(target)
     mode = block_mode(target)
     if mode in ("md", "plain"):
-        source = encode_md(target) if mode == "md" else target.get_text()
+        source = encode_md(target) if mode == "md" else plain_text(target)
         lead, core, trail = split_ws(source)
         result = lookup_core(core, lookup)
         ok = result is not None
         if ok:
+            result = drop_extra_links(core, result)
+        if ok and not same_links(core, result):
+            # El modelo perdió o repitió un link: se traduce por fragmentos (la
+            # ronda siguiente pide los que falten), para no perder el link
+            join_split_words(target)
+            mode = "nodes"
+        elif ok:
             fill_block(target, lead + result + trail, soup,
                        source_has_stars="*" in target.get_text())
-    else:
+    if mode == "nodes":
         ok = True
         # Las partes a conservar se deciden antes de traducir: después el
         # texto vecino ya cambió
@@ -1564,6 +1765,147 @@ def translate_block(block: Tag, lookup: Lookup, soup) -> bool:
     if cap is not None and not ok:
         put_drop_cap(target, cap)
     return ok
+
+
+# ─── Normalización del HTML (docstring, punto 20) ─────────────────────────────
+
+CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+CSS_RULE_RE = re.compile(r"([^{}@]+)\{([^{}]*)\}")
+ITALIC_TAGS = {"i", "em", "cite", "dfn", "var"}
+BOLD_TAGS = {"b", "strong"}
+
+
+class BookStyle(NamedTuple):
+    italic: frozenset[str]   # clases cuyo único estilo de fuente es cursiva
+    bold: frozenset[str]     # ídem negrita
+    typed: frozenset[str]    # clases usadas en selectores con etiqueta o contexto
+    targets: frozenset[str]  # ids a los que apunta algún link o el CSS
+    span_rules: bool         # el CSS tiene reglas para "span" (no se pueden quitar)
+
+
+def book_root(html_file: Path) -> Path:
+    """Carpeta del EPUB extraído (la que tiene META-INF)."""
+    for p in html_file.parents:
+        if (p / "META-INF").is_dir():
+            return p
+    return html_file.parent
+
+
+@functools.lru_cache(maxsize=8)
+def book_style(root: Path) -> BookStyle:
+    """Lo que la normalización necesita saber del libro: qué clases del CSS
+    son solo cursiva o negrita y qué ids se usan."""
+    css, docs = [], []
+    for f in root.rglob("*"):
+        if f.suffix.lower() == ".css":
+            css.append(f.read_text(encoding="utf-8", errors="ignore"))
+        elif f.suffix.lower() in (".html", ".htm", ".xhtml", ".ncx", ".opf", ".xml"):
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            docs.append(text)
+            css += re.findall(r"<style[^>]*>(.*?)</style>", text, re.DOTALL | re.IGNORECASE)
+    italic, bold, normal, typed, ids = set(), set(), set(), set(), set()
+    span_rules = False
+    for selectors, body in CSS_RULE_RE.findall(CSS_COMMENT_RE.sub("", " ".join(css))):
+        props = {k.strip().lower(): v.strip().lower().replace("!important", "").strip()
+                 for k, v in (d.split(":", 1) for d in body.split(";") if ":" in d)}
+        for sel in (x.strip() for x in selectors.split(",")):
+            ids.update(re.findall(r"#([\w-]+)", sel))
+            span_rules |= bool(re.search(r"(?:^|[\s>+~])span(?![\w.#-])", sel))
+            for cls in re.findall(r"\.([\w-]+)", sel):
+                # «.x» sigue aplicándose a <i class="x">; «span.x» solo si no
+                # hace más que poner cursiva o negrita, que <i>/<b> ya dan
+                font_only = set(props) <= {"font-style", "font-weight"}
+                if sel != f".{cls}" and not (sel == f"span.{cls}" and font_only):
+                    typed.add(cls)
+                    continue
+                style = props.get("font-style")
+                weight = props.get("font-weight", "")
+                if style in ("italic", "oblique"):
+                    italic.add(cls)
+                elif style:
+                    normal.add(cls)
+                if weight in ("bold", "bolder") or weight.isdigit() and int(weight) >= 600:
+                    bold.add(cls)
+    for text in docs:
+        ids.update(unquote(t) for t in re.findall(r'(?:href|src)="[^"]*#([^"]+)"', text))
+    return BookStyle(frozenset(italic - normal), frozenset(bold), frozenset(typed),
+                     frozenset(ids), span_rules)
+
+
+def visual_signature(soup, style: BookStyle) -> list[tuple]:
+    """Cada carácter visible con su formato (cursiva, negrita, link, sup/sub):
+    lo que la normalización no puede cambiar."""
+    out = []
+    for node in soup.find_all(string=True):
+        if type(node) is not NavigableString or not node.strip():
+            continue
+        names, classes = set(), set()
+        for p in node.parents:
+            if p.name:
+                names.add(p.name)
+                classes.update(p.get("class", []) if isinstance(p.get("class"), list) else [])
+        if names & {"script", "style", "head", "title"}:
+            continue
+        flags = (bool(names & ITALIC_TAGS or classes & style.italic),
+                 bool(names & BOLD_TAGS or classes & style.bold),
+                 any(p.name == "a" and p.has_attr("href") for p in node.parents),
+                 "sup" in names, "sub" in names)
+        out += [(ch, flags) for ch in str(node) if not ch.isspace()]
+    return out
+
+
+def normalize_html(text: str, style: BookStyle):
+    """Simplifica el HTML de un capítulo sin cambiar lo que se ve (docstring,
+    punto 20). Devuelve el soup normalizado, o el original si la firma visual
+    cambió (nunca debería pasar, pero un CSS raro no puede romper el libro)."""
+    soup = BeautifulSoup(text, "html.parser")
+    before = visual_signature(soup, style)
+    body = soup.body or soup
+    # 1. ids que nada usa: obligaban a traducir el párrafo por fragmentos.
+    #    Un <a> vacío que queda sin id ni href no marca nada: se borra.
+    for el in body.find_all(True):
+        if el.name in INLINE_TAGS and el.has_attr("id") and el["id"] not in style.targets:
+            del el["id"]
+            if (el.name == "a" and set(el.attrs) <= {"class"} and is_anchor(el)
+                    and el.find(True) is None):
+                el.decompose()
+    # 2. Cursiva o negrita hecha con una clase (<span class="italic">) → <i>/<b>
+    #    con la misma clase: se ve igual y viaja como *x* / **x**.
+    for el in body.find_all("span"):
+        classes = set(el.get("class", []))
+        it, bd = bool(classes & style.italic), bool(classes & style.bold)
+        if not (it or bd) or classes & style.typed:
+            continue
+        tags = ITALIC_TAGS if it else BOLD_TAGS
+        nearby = [*el.parents, *el.find_all(True)]
+        if any(getattr(t, "name", None) in tags for t in nearby):
+            continue  # anidado en otra cursiva: *a *b* c* no es Markdown válido
+        el.name = "i" if it else "b"
+        if it and bd and not any(getattr(t, "name", None) in BOLD_TAGS for t in nearby):
+            inner = soup.new_tag("b")
+            for child in list(el.contents):
+                inner.append(child.extract())
+            el.append(inner)
+    # 3. <span> sin atributos: no hace nada (salvo que el CSS tenga reglas "span")
+    if not style.span_rules:
+        for el in body.find_all("span"):
+            if not el.attrs:
+                el.unwrap()
+    # 4. Cursivas o negritas pegadas con los mismos atributos: <i>a</i><i>b</i>
+    for el in body.find_all(list(MD_TAGS)):
+        if el.parent is None:
+            continue
+        nxt = el.next_sibling
+        while isinstance(nxt, Tag) and nxt.name == el.name and nxt.attrs == el.attrs:
+            for child in list(nxt.contents):
+                el.append(child.extract())
+            nxt.decompose()
+            nxt = el.next_sibling
+        el.smooth()
+    if visual_signature(soup, style) != before:
+        return BeautifulSoup(text, "html.parser")
+    return soup
+
 
 
 # ─── Extracción EPUB ───────────────────────────────────────────────────────────
@@ -1985,7 +2327,7 @@ def apply_translations(html_file: Path, lookup: Lookup, quotes: str | None = Non
     Con quotes="es" (al armar un libro en español) normaliza las comillas de
     cada unidad (spanish_quotes)."""
     text = html_file.read_text(encoding="utf-8")
-    soup = BeautifulSoup(text, "html.parser")
+    soup = normalize_html(text, book_style(book_root(html_file)))
     units = collect_units(soup)
     incomplete = 0
     for u in units:
