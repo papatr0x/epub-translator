@@ -210,8 +210,14 @@ Otras decisiones:
     Una mayúscula sola (letras del índice, la «B» de «B₁») no se manda al modelo:
     queda igual. Sí se mandan las minúsculas solas, que pueden ser una palabra
     («a», «и», «w»), y un carácter chino o árabe suelto.
-    Todas estas reglas dependen del alfabeto (mayúsculas, signos), no del
-    idioma: valen para cualquier idioma origen y destino.
+    Palabras partidas por el formato en un párrafo por fragmentos: un trozo
+    corto con formato (hasta 3 letras: las letras subrayadas de una
+    mnemotecnia, «station<u>ER</u>y», «d<u>aw</u>n») queda como en el original
+    junto con las partes de palabra pegadas a él; traducidas aparte daban
+    «estaciónERy» y «d¡Ay!n». Un trozo más largo («Straßen<em>schlucht</em>»)
+    pierde el formato y la palabra se traduce entera. Los links no se tocan.
+    Todas estas reglas dependen del alfabeto (mayúsculas, espacios, signos),
+    no del idioma: valen para cualquier idioma origen y destino.
 
 Uso:
     .venv/bin/python translate_epub.py <entrada.epub> --src <idioma> [--tgt es] [--batch 32] [-q]
@@ -1401,12 +1407,116 @@ def put_drop_cap(target: Tag, cap: Tag):
     # Sin texto donde ponerla (no debería pasar): se pierde solo el estilo
 
 
+def cased_letter(ch: str) -> bool:
+    """¿Es una letra de un alfabeto con mayúsculas (latino, cirílico, griego...)?"""
+    return ch.isalpha() and ch.lower() != ch.upper()
+
+
+def adjacent_string(node: NavigableString, target: Tag, forward: bool):
+    """Texto pegado a `node` dentro de `target` (el siguiente o el anterior), o
+    None si no hay o si los separa un elemento visible (<br>, <img>)."""
+    elements = node.next_elements if forward else node.previous_elements
+    for el in elements:
+        if el is target or target not in el.parents:
+            return None
+        if isinstance(el, Tag):
+            if el.name in VISIBLE_EMPTY_TAGS and el.name != "wbr":
+                return None
+            continue
+        if type(el) is NavigableString and str(el):
+            return el
+    return None
+
+
+def glued(node: NavigableString, target: Tag, forward: bool):
+    """El texto vecino si está pegado a `node` por una letra de cada lado
+    («station» + «ER»), o None."""
+    other = adjacent_string(node, target, forward)
+    if other is None:
+        return None
+    mine, theirs = (str(node)[-1:], str(other)[:1]) if forward else (str(node)[:1], str(other)[-1:])
+    return other if cased_letter(mine) and cased_letter(theirs) else None
+
+
+def format_pieces(target: Tag) -> list[Tag]:
+    """Elementos de formato (cursiva, subrayado, span) que marcan un trozo de
+    una palabra: sin espacios y pegados por una letra al texto vecino. Solo en
+    alfabetos con mayúsculas, donde los espacios separan las palabras: en
+    chino o japonés todo está «pegado»."""
+    found = []
+    for tag in target.find_all(True):
+        if (tag.name not in INLINE_TAGS or tag.name in PRESERVE_TAGS
+                or tag.has_attr("id") or tag.find(True) is not None):
+            continue
+        text = tag.get_text()
+        strings = list(tag.find_all(string=True))
+        if (not strings or not text.strip() or any(c.isspace() for c in text)
+                or not all(cased_letter(c) for c in text if c.isalpha())):
+            continue
+        if glued(strings[0], target, False) or glued(strings[-1], target, True):
+            found.append(tag)
+    return found
+
+
+# Trozo de palabra con formato (docstring, punto 18): hasta este largo se
+# conserva (letras subrayadas de una mnemotecnia: «ER», «aw», «ain»); más
+# largo, se quita el formato y se traduce la palabra entera (una compuesta:
+# «Straßen<em>schlucht</em>»)
+WORD_PIECE_MAX_LETTERS = 3
+
+
+def join_split_words(target: Tag):
+    """Quita el formato que parte una palabra en un bloque por fragmentos si
+    el trozo es largo: «Straßen<em>schlucht</em>» → «Straßenschlucht».
+    Traducidos aparte daban «calle?desfiladero»; enteros, el modelo traduce la
+    palabra. Nunca toca links ni notas (no son formato)."""
+    for tag in format_pieces(target):
+        if sum(c.isalpha() for c in tag.get_text()) > WORD_PIECE_MAX_LETTERS:
+            tag.unwrap()
+    target.smooth()
+
+
+def mnemonic_pieces(target: Tag) -> dict[int, tuple[str, str]]:
+    """Partes que se dejan como en el original en un bloque por fragmentos:
+    los trozos cortos con formato y las partes de palabra pegadas a ellos
+    («station<u>ER</u>y», «d<u>aw</u>n»). Son letras marcadas de una
+    mnemotecnia: traducidas aparte no significan nada («estaciónERy», «d¡Ay!n»)
+    y el modelo a veces las descartaba («V<u>ain</u>» → «VEl Salmo»).
+    Devuelve {id(texto): (comienzo, final)} a conservar; ("*", "") = entero."""
+    keep: dict[int, list[str]] = {}
+
+    def mark(node: NavigableString, edge: int):
+        """edge 0: conservar la primera palabra; 1: la última."""
+        text = str(node)
+        if not any(c.isspace() for c in text.strip()):
+            keep[id(node)] = ["*", ""]
+            return
+        word = (re.match(r"\s*\S+", text) if edge == 0 else re.search(r"\S+\s*$", text)).group(0)
+        entry = keep.setdefault(id(node), ["", ""])
+        if entry[0] != "*":
+            entry[edge] = word
+
+    for tag in format_pieces(target):
+        strings = list(tag.find_all(string=True))
+        for x in strings:
+            keep[id(x)] = ["*", ""]
+        prev = glued(strings[0], target, False)
+        if prev is not None:
+            mark(prev, 1)
+        nxt = glued(strings[-1], target, True)
+        if nxt is not None:
+            mark(nxt, 0)
+    return {k: tuple(v) for k, v in keep.items()}
+
+
 def translate_block(block: Tag, lookup: Lookup, soup) -> bool:
     """Aplica la traducción a un bloque. `lookup(texto)` devuelve la traducción
     o None si todavía no existe (en ese caso el bloque queda sin cambios).
     Devuelve True si el bloque quedó completamente traducido."""
     target = unwrap_target(block)
     cap = take_drop_cap(target)
+    if block_mode(target) == "nodes":
+        join_split_words(target)
     mode = block_mode(target)
     if mode in ("md", "plain"):
         source = encode_md(target) if mode == "md" else target.get_text()
@@ -1418,8 +1528,23 @@ def translate_block(block: Tag, lookup: Lookup, soup) -> bool:
                        source_has_stars="*" in target.get_text())
     else:
         ok = True
-        for s in [s for s in target.find_all(string=True)
-                  if type(s) is NavigableString and has_letters(s) and not is_skipped(s)]:
+        # Las partes a conservar se deciden antes de traducir: después el
+        # texto vecino ya cambió
+        keep = mnemonic_pieces(target)
+        fragments = [s for s in target.find_all(string=True)
+                     if type(s) is NavigableString and has_letters(s) and not is_skipped(s)]
+        for s in fragments:
+            lead, trail = keep.get(id(s), ("", ""))
+            if lead == "*":
+                continue
+            if lead or trail:
+                text = str(s)
+                middle = NavigableString(text[len(lead):len(text) - len(trail)])
+                if not has_letters(middle):
+                    continue
+                s.replace_with(*[x for x in (NavigableString(lead), middle,
+                                             NavigableString(trail)) if x])
+                s = middle
             ok &= translate_string(s, lookup, soup)
     if cap is not None:
         put_drop_cap(target, cap)
