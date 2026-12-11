@@ -200,7 +200,9 @@ Otras decisiones:
       modelo haya dejado pese a la nota (pasaba en ~1% de los párrafos, sobre
       todo con el nombre al comienzo). Si la forma destino contiene la
       original, donde ya está escrita no se toca (antes «Washington, D.C.»
-      quedaba «Washington, D.C., D.C.»).
+      quedaba «Washington, D.C., D.C.»). Tampoco detrás de otra palabra con
+      mayúscula que no empieza la oración: es parte de un nombre más largo
+      («Good Morning America» quedaba «Good Morning América»).
 
 18. Letras capitales y letras solas  (take_drop_cap, put_drop_cap, lookup_core)
     Una capital (<span class="dropcap">W</span>hat) partía la primera palabra:
@@ -2574,13 +2576,24 @@ def enforce_names(source: str, result: str, names) -> str:
     """Reemplaza en la traducción los nombres del glosario que el modelo dejó en
     su forma original pese a la nota («Ferdinand logró» → «Fernando logró»).
     Solo si el nombre está en el original, y nunca seguido de otra palabra con
-    mayúscula (Ferdinand Raimund queda igual). Si la forma destino contiene la
-    original («Washington, D.C.»), donde ya está escrita no se toca."""
+    mayúscula (Ferdinand Raimund queda igual) ni detrás de una que no empiece
+    la oración («Good Morning America» es un programa, no el continente). Si
+    la forma destino contiene la original («Washington, D.C.»), donde ya está
+    escrita no se toca."""
+    def replace(m: re.Match, target: str) -> str:
+        if m.string.startswith(target, m.start()) or IN_NAME_RE.search(m.string[:m.start()]):
+            return m.group(0)
+        return target
+
     for pattern, loose, target in names:
         if pattern.search(source):
-            result = loose.sub(lambda m: m.group(0) if m.string.startswith(target, m.start())
-                               else target, result)
+            result = loose.sub(lambda m: replace(m, target), result)
     return result
+
+
+# Palabra con mayúscula justo antes, que no empieza la oración: el nombre es
+# parte de otro más largo («Good Morning America», «Bank of America» no)
+IN_NAME_RE = re.compile(r"[^\s.!?¡¿:;«“\"(—–-]\s+[^\W\d_](?<=[A-ZÀ-ÖØ-Þ])\w*\s+$")
 
 
 # ─── Pipeline ──────────────────────────────────────────────────────────────────
