@@ -275,8 +275,9 @@ Otras decisiones:
     trozo se traducía solo: oraciones partidas con «...», palabras cortadas
     («funcio-») y cabeceras en medio del texto. Estas reparaciones sí cambian
     lo que se ve, a propósito, y solo se aplican si el libro parece un PDF:
-    al menos 20 números de página en secuencia y 5% de párrafos que empiezan
-    en minúscula.
+    al menos 20 números de página en secuencia (o, si la conversión los
+    quitó, 3% de párrafos largos cortados a mitad de oración) y 5% de
+    párrafos que empiezan en minúscula.
     - Número de página: suelto o pegado al final del texto («giv-252»), solo
       si sigue la secuencia de páginas (así no se tocan índices ni tablas).
     - Cabecera: texto corto que aparece 3+ veces junto a un número de
@@ -1034,8 +1035,8 @@ def is_skipped(node) -> bool:
 #               Markdown por su cuenta (p. ej. pone un título en cursiva), también
 #               se convierte en etiquetas: nunca quedan asteriscos en el libro.
 #   3. "nodes": bloques con links, notas, <br>, imágenes o ids con texto (las
-#               anclas vacías, como los marcadores de página, se reinsertan):
-#               cada fragmento de texto por separado, para no perder nada.
+#               anclas vacías u ocultas, como los marcadores de página, se
+#               reinsertan): cada fragmento de texto por separado, para no perder nada.
 #
 # Por qué el párrafo es la unidad: el modelo traduce mejor con la oración
 # completa (traducir fragmento por fragmento separaba sujeto y verbo cuando
@@ -1094,7 +1095,11 @@ def unwrap_target(block: Tag) -> Tag:
 def is_anchor(tag: Tag) -> bool:
     """Elemento sin texto que solo marca una posición: marcador de página
     (<span epub:type="pagebreak" id="page-18"/>), destino de un link (<a id>)...
-    No cuenta br/img/wbr, que sí cambian lo que se ve."""
+    No cuenta br/img/wbr, que sí cambian lo que se ve. Un elemento oculto
+    (<span hidden>23</span>, el número de una página) tampoco se ve: se
+    repone igual, con su texto sin traducir (si no, quedaba «23Aquí…»)."""
+    if tag.has_attr("hidden"):
+        return True
     return (tag.name not in VISIBLE_EMPTY_TAGS and not tag.get_text().strip()
             and tag.find(VISIBLE_EMPTY_TAGS) is None)
 
@@ -1935,16 +1940,29 @@ def normalize_html(text: str, style: BookStyle):
         for el in body.find_all("span"):
             if not el.attrs:
                 el.unwrap()
-    # 4. Cursivas o negritas pegadas con los mismos atributos: <i>a</i><i>b</i>
+    # 4. Cursivas o negritas pegadas con los mismos atributos: <i>a</i><i>b</i>,
+    #    o separadas solo por un espacio (<i>New</i> <i>York Times</i>, de un
+    #    PDF): en dos trozos el modelo traducía «*Nuevo* *The New York Times*»
+    def same_after(el: Tag):
+        nxt = el.next_sibling
+        space = None
+        if type(nxt) is NavigableString and not nxt.strip():
+            space, nxt = nxt, nxt.next_sibling
+        if isinstance(nxt, Tag) and nxt.name == el.name and nxt.attrs == el.attrs:
+            return space, nxt
+        return None, None
+
     for el in body.find_all(list(MD_TAGS)):
         if el.parent is None:
             continue
-        nxt = el.next_sibling
-        while isinstance(nxt, Tag) and nxt.name == el.name and nxt.attrs == el.attrs:
+        space, nxt = same_after(el)
+        while nxt is not None:
+            if space is not None:
+                el.append(space.extract())
             for child in list(nxt.contents):
                 el.append(child.extract())
             nxt.decompose()
-            nxt = el.next_sibling
+            space, nxt = same_after(el)
         el.smooth()
     if visual_signature(soup, style) != before:
         soup = BeautifulSoup(text, "html.parser")
@@ -1965,11 +1983,21 @@ PDF_HEAD_MAX = 80    # largo máximo de una cabecera de página
 PDF_LINE_MIN = 60    # una línea de PDF partida mide al menos esto (un índice, menos)
 PDF_MIN_REPEAT = 3   # veces que se repite una cabecera
 PDF_MIN_PAGES = 20   # números de página en secuencia para considerarlo un PDF
+PDF_MIN_CUTS = 0.03  # o esta parte de los párrafos cortados a mitad de oración
 
 
 def pdf_key(text: str) -> str:
     """Texto de una posible cabecera, sin número de página y sin mayúsculas."""
     return PAGE_EDGE_RE.sub("", re.sub(r"\s+", " ", text).strip()).casefold()
+
+
+def ends_sentence(text: str) -> bool:
+    """¿Termina la oración? Una comilla de cierre detrás de una coma o una
+    letra no la termina: «…because of ADHD,”» sigue con «he told me.», y
+    «a “cure”» con «that parents…»."""
+    if not text or text[-1] not in SENTENCE_END:
+        return False
+    return not (text[-1] in "”\"»" and len(text) > 1 and (text[-2] == "," or text[-2].isalpha()))
 
 
 def starts_lower(text: str) -> bool:
@@ -1992,11 +2020,14 @@ def pdf_layout(root: Path) -> PdfLayout | None:
     """Detecta un libro hecho desde PDF: números de página en secuencia en
     medio del texto (al menos PDF_MIN_PAGES) y al menos 5% de los párrafos
     empezando en minúscula (continúan el anterior). Los índices también
-    tienen líneas en minúscula; por eso hacen falta las dos cosas. Busca sus
+    tienen líneas en minúscula; por eso hacen falta las dos cosas. Si la
+    conversión quitó los números de página, cuentan en su lugar los cortes:
+    un párrafo largo sin terminar seguido de uno en minúscula, en al menos
+    PDF_MIN_CUTS de los párrafos (en un libro normal, menos de 2%). Busca sus
     cabeceras de página: los textos cortos que se repiten, sueltos o pegados
     al final de un párrafo («chil-How Did Such a Smart Kid End Up So
     Scattered?»). None si no parece un PDF."""
-    texts, pages = [], 0
+    texts, pages, cuts = [], 0, 0
     heads = collections.Counter()
     for f in spine_files(root):
         soup = BeautifulSoup(f.read_text(encoding="utf-8", errors="ignore"), "html.parser")
@@ -2005,6 +2036,9 @@ def pdf_layout(root: Path) -> PdfLayout | None:
         pages += sum(kind != "head" for kind, _ in found.values())
         page_texts = [re.sub(r"\s+", " ", p.get_text()).strip() for p in paras]
         texts += page_texts
+        lines = [t for t in page_texts if has_letters(t)]
+        cuts += sum(len(a) >= PDF_LINE_MIN and a[-1] not in SENTENCE_END and starts_lower(b)
+                    for a, b in zip(lines, lines[1:]))
         # Cabecera: junto a un número de página (o con el número en la misma
         # línea), con mayúscula inicial, al menos dos palabras, sin cifras ni
         # coma final. Así no cuentan las entradas de un índice («games and,»)
@@ -2017,7 +2051,8 @@ def pdf_layout(root: Path) -> PdfLayout | None:
                     and (any(abs(i - j) <= 1 for j in found) or PAGE_EDGE_RE.search(t))):
                 heads[key] += 1
     texts = [t for t in texts if has_letters(t)]
-    if pages < PDF_MIN_PAGES or sum(map(starts_lower, texts)) < 0.05 * len(texts):
+    if (pages < PDF_MIN_PAGES and cuts < PDF_MIN_CUTS * len(texts)
+            or sum(map(starts_lower, texts)) < 0.05 * len(texts)):
         return None
     suffixes = collections.Counter()
     for t in texts:
@@ -2111,9 +2146,11 @@ def repair_pdf_pages(soup, layout: PdfLayout):
     # La forma más larga primero: «Increasing Goal-Directed Persistence», no
     # solo «Directed Persistence»
     # Las pegadas de dos palabras («your child») son demasiado comunes: solo
-    # si además aparecen como cabecera junto a un número de página
+    # si además aparecen como cabecera junto a un número de página. Una
+    # cabecera no termina en comillas o paréntesis de cierre: eso es el final
+    # de una cita («…Attention Deficit Disorder.”»)
     tails = sorted({v for t in layout.heads | {x for x in layout.suffixes if x.count(" ") >= 2}
-                    if t[-1] not in ".,;" and " " in t and not re.search(r"\d", t)
+                    if t[-1] not in ".,;:\"”»)]" and " " in t and not re.search(r"\d", t)
                     for v in (t, t.replace("- ", "-"))}, key=len, reverse=True)
     for i, p in enumerate(paras):
         if i in removed:
@@ -2154,9 +2191,10 @@ def repair_pdf_pages(soup, layout: PdfLayout):
                 break
             q = paras[kept[j]]
             ptext, qtext = p.get_text().rstrip(), q.get_text()
-            # Una línea de índice termina en páginas tras una coma («Games, 86–87»)
+            # Una línea de índice termina en páginas tras una coma («Games,
+            # 86–87»); una cifra con separador de miles («$60,000») no
             if (q.parent is not p.parent or not ptext or not starts_lower(qtext)
-                    or ptext[-1] in SENTENCE_END or re.search(r",\s*[\d–-]+$", ptext)
+                    or ends_sentence(ptext) or re.search(r",\s+[\d–-]+$", ptext)
                     or kept[j - 1 - len(blanks)] not in broken and last_len < PDF_LINE_MIN):
                 break
             hyphen = ptext.endswith("-") and len(ptext) > 1 and ptext[-2].isalpha()
