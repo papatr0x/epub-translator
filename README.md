@@ -236,9 +236,9 @@ formato, caché retomable y EPUB parcial), pero con el modelo original de Google
 
 Antes de usarlo:
 
-1. **GPU:** en Colab, *Entorno de ejecución → Cambiar tipo de entorno de ejecución* → L4 o
-   A100 (Colab Pro) para el modelo por defecto, Gemma 4. Con la T4 gratuita elige
-   translategemma-4b-it en la celda 1.
+1. **GPU:** en Colab, *Entorno de ejecución → Cambiar tipo de entorno de ejecución* → T4 (la
+   gratuita), L4 o A100 (Colab Pro). En la T4, el modelo por defecto, Gemma 4, corre con
+   llama.cpp en una versión de ~3 bits (GGUF de 12.9 GB), que el notebook descarga solo.
 2. **Modelo y licencia:** elige el modelo en la celda 1:
    [translategemma-4b-it](https://huggingface.co/google/translategemma-4b-it),
    [translategemma-12b-it](https://huggingface.co/google/translategemma-12b-it) o
@@ -261,9 +261,10 @@ que cambies `TGT_LANG`). Luego ejecuta las celdas en orden. La caché se guarda 
 donde quedó. La celda 7 arma el EPUB, completo o parcial, en cualquier momento.
 
 Notas:
-- La T4 gratuita no soporta bf16 y el notebook usa fp16, con el que Gemma a veces produce
-  salidas vacías o sin sentido. La celda 5 hace una prueba y avisa si pasa; en ese caso usa una
-  GPU L4 o A100.
+- La T4 gratuita no soporta bf16. Con transformers el notebook usa fp16, con el que Gemma a
+  veces produce salidas vacías o sin sentido; por eso, en la T4, Gemma 4 va con llama.cpp
+  (`ENGINE = "auto"` en la celda 1), que no tiene ese problema. Los modelos TranslateGemma
+  siguen con transformers: la celda 5 hace una prueba y avisa si fallan.
 - Las comparaciones de calidad y velocidad de los modelos se hicieron en un Mac con MLX. En
   Colab, la cuantización de 8 o 4 bits (bitsandbytes) es distinta y transformers es más lento
   con Gemma 4: la calidad debería ser parecida, pero la velocidad no está medida.
