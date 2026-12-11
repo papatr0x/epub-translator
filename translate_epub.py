@@ -292,6 +292,13 @@ Otras decisiones:
       si este empieza en minúscula, después de un corte de página o si es
       una línea de PDF partida (60+ caracteres: un índice tiene líneas más
       cortas). Una palabra cortada con guion se une sin el guion.
+    - Secciones (mark_pdf_sections): el PDF no tiene saltos de página ni
+      títulos, y portada, índice, dedicatoria y capítulos quedaban como
+      texto corrido. Cada destino del índice NCX empieza en página nueva;
+      su primera línea, si es corta, va como título centrado, y hasta dos
+      líneas cortas siguientes como subtítulo. Las 5+ líneas seguidas que
+      son solo un link (el índice del libro) pierden el subrayado. Solo se
+      agregan clases (estilo en build_epub.py): el texto no cambia.
     En el libro de prueba quedaron 5331 párrafos de 5919. Lo que falta en
     el original (texto que el PDF perdió) no se puede recuperar.
 
@@ -1022,7 +1029,15 @@ def output_problem(src: str, out: str) -> str | None:
 
 
 def is_skipped(node) -> bool:
-    return any(p.name in SKIP_TAGS for p in node.parents if p.name)
+    """¿Texto que no se traduce? (estilos, scripts... o un elemento en línea
+    oculto, como el número de página <span hidden>i</span>: se traducía «yo»)"""
+    return any(p.name in SKIP_TAGS or hidden_inline(p) for p in node.parents if p.name)
+
+
+def hidden_inline(tag: Tag) -> bool:
+    """Elemento en línea oculto. Las listas ocultas de nav.xhtml no cuentan:
+    no se ven en la página, pero el lector las muestra en su índice."""
+    return tag.name in INLINE_TAGS and tag.has_attr("hidden")
 
 
 # ─── Unidades de traducción ────────────────────────────────────────────────────
@@ -1036,7 +1051,9 @@ def is_skipped(node) -> bool:
 #               se convierte en etiquetas: nunca quedan asteriscos en el libro.
 #   3. "nodes": bloques con links, notas, <br>, imágenes o ids con texto (las
 #               anclas vacías u ocultas, como los marcadores de página, se
-#               reinsertan): cada fragmento de texto por separado, para no perder nada.
+#               reinsertan), o hechos de partes separadas (separate_parts: título
+#               y subtítulo, «Capítulo 1 ⎵ título» en un índice): cada fragmento
+#               de texto por separado, para no perder nada.
 #
 # Por qué el párrafo es la unidad: el modelo traduce mejor con la oración
 # completa (traducir fragmento por fragmento separaba sujeto y verbo cuando
@@ -1063,7 +1080,8 @@ def collect_units(soup) -> list:
         has_block, found = False, []
         for child in node.children:
             if isinstance(child, Tag):
-                child_block, child_units = walk(child, skipped or child.name in SKIP_TAGS)
+                child_block, child_units = walk(
+                    child, skipped or child.name in SKIP_TAGS or hidden_inline(child))
                 has_block |= child_block or child.name in BLOCK_TAGS
                 found.extend(child_units)
             elif type(child) is NavigableString and not skipped and has_letters(child):
@@ -1200,6 +1218,38 @@ def same_links(source: str, result: str) -> bool:
             == sorted(m.group(2) for m in LINK_RE.finditer(result)))
 
 
+def separate_parts(target: Tag) -> bool:
+    """¿El bloque son partes separadas y no una frase? Dos <span> con clase
+    seguidos (título y subtítulo: «<span>Thrive Socially…</span> <span
+    class="subtitle">Shame-Busting…</span>») o partes con un separador vacío
+    entre medio («<span>Chapter 1</span><span class="tsp2a"/>Shame-Buster»).
+    Traducidas juntas, el modelo las unía en una frase y el separador volvía
+    a caer en cualquier parte («El destructor ⎵ de la vergüenza»); cada una
+    se traduce aparte (modo "nodes"). Un marcador de página no es separador,
+    ni una parte que sigue en minúscula: la frase continúa."""
+    def visible(c) -> bool:
+        return not (isinstance(c, Tag) and c.has_attr("hidden")) and bool(c.get_text().strip())
+
+    def spacer(c) -> bool:
+        return (isinstance(c, Tag) and c.name == "span" and bool(c.get("class"))
+                and not c.get_text().strip() and c.find(True) is None
+                and "pagebreak" not in c.get("epub:type", "") + c.get("role", ""))
+
+    parts = [c for c in target.children if not (type(c) is NavigableString and not c.strip())]
+    text_at = [i for i, c in enumerate(parts) if visible(c)]
+    if len(text_at) < 2:
+        return False
+    for i, j in zip(text_at, text_at[1:]):
+        between = parts[i + 1:j]
+        separated = (any(spacer(c) for c in between)
+                     and not starts_lower(parts[j].get_text().strip()))
+        two_spans = not between and all(isinstance(c, Tag) and c.name == "span"
+                                        and bool(c.get("class")) for c in (parts[i], parts[j]))
+        if not (separated or two_spans):
+            return False
+    return True
+
+
 def block_mode(target: Tag) -> str:
     """Elige la estrategia del bloque: "md", "plain" o "nodes" (ver arriba).
 
@@ -1210,6 +1260,8 @@ def block_mode(target: Tag) -> str:
     texto que ya tiene "*" no puede usar Markdown (sería ambiguo). Los links
     simples y las llamadas a notas tampoco cuentan: van como [x](n) en el
     texto (docstring, punto 19)."""
+    if separate_parts(target):
+        return "nodes"
     anchors = {id(a) for a in target.find_all(True) if is_anchor(a)}
     links = {id(a) for a in block_links(target)}
     skip = anchors | links
@@ -1830,6 +1882,7 @@ class BookStyle(NamedTuple):
 class PdfLayout(NamedTuple):
     heads: frozenset[str]     # cabeceras de página (clave de pdf_key)
     suffixes: frozenset[str]  # cabeceras que quedaron pegadas al final de un párrafo
+    sections: frozenset[str] = frozenset()  # ids donde empieza una sección (índice NCX)
 
 
 def book_root(html_file: Path) -> Path:
@@ -2064,9 +2117,18 @@ def pdf_layout(root: Path) -> PdfLayout | None:
             if (cased_letter(tail[0]) and tail[0].isupper() and tail[-1] not in ".,;"
                     and words[-k - 1][-1] not in SENTENCE_END):
                 suffixes[tail.casefold()] += 1
+    # Inicio de cada sección: los destinos del índice NCX («…html#p22»). El
+    # PDF no tiene saltos de página ni títulos como tales; con esto se reponen
+    sections = set()
+    ncx = find_ncx(root)
+    if ncx and ncx.exists():
+        for c in etree.parse(str(ncx)).iterfind(".//{*}content"):
+            if frag := unquote(c.get("src", "")).partition("#")[2]:
+                sections.add(frag)
     return PdfLayout(
         frozenset(k for k, n in heads.items() if n >= PDF_MIN_REPEAT and has_letters(k)),
-        frozenset(k for k, n in suffixes.items() if n >= PDF_MIN_REPEAT))
+        frozenset(k for k, n in suffixes.items() if n >= PDF_MIN_REPEAT),
+        frozenset(sections))
 
 
 def page_numbers(paras: list[Tag]) -> dict[int, tuple[str, int]]:
@@ -2208,6 +2270,78 @@ def repair_pdf_pages(soup, layout: PdfLayout):
             q.decompose()
             j += 1
         i = j
+    mark_pdf_sections(soup, layout)
+
+
+# Clases que repair_pdf_pages agrega a un libro hecho desde PDF; su estilo lo
+# agrega build_epub.py (PDF_LAYOUT_CSS)
+PDF_SECTION_CLASS = "et-pdf-section"    # empieza en página nueva
+PDF_TITLE_CLASS = "et-pdf-title"        # título de la sección
+PDF_SUBTITLE_CLASS = "et-pdf-subtitle"  # línea corta debajo del título
+PDF_TOC_CLASS = "et-pdf-toc"            # línea del índice del libro
+PDF_TOC_MIN = 5  # líneas seguidas que son solo un link para considerarlas un índice
+
+
+def add_class(tag: Tag, name: str):
+    classes = tag.get("class", [])
+    tag["class"] = (classes.split() if isinstance(classes, str) else list(classes)) + [name]
+
+
+def mark_pdf_sections(soup, layout: PdfLayout):
+    """Da forma a las páginas especiales de un libro hecho desde PDF, que
+    quedaban como texto corrido (docstring, punto 21): cada sección del índice
+    NCX empieza en página nueva, con su primera línea corta como título (y hasta
+    dos siguientes, si también son cortas, como subtítulo), y el índice del libro
+    pierde el subrayado de los links. Solo agrega clases: el texto no cambia."""
+    paras = top_paragraphs(soup)
+
+    def link_only(p: Tag) -> bool:
+        links = p.find_all("a", href=True)
+        text = p.get_text().strip()
+        return (len(links) == 1 and bool(text) and links[0].get_text().strip() == text
+                and not re.match(r"[a-z][\w+.-]*:", links[0]["href"], re.IGNORECASE))
+
+    toc = set()
+    run: list[int] = []
+    for i, p in enumerate(paras + [None]):
+        if p is not None and link_only(p):
+            run.append(i)
+            continue
+        if len(run) >= PDF_TOC_MIN:
+            toc.update(run)
+        run = []
+    for i in toc:
+        add_class(paras[i], PDF_TOC_CLASS)
+
+    def opens_section(p: Tag) -> bool:
+        """¿El párrafo empieza con el ancla de una sección (antes del texto)?"""
+        for c in p.contents:
+            if type(c) is NavigableString and not c.strip():
+                continue
+            if not (isinstance(c, Tag) and is_anchor(c)):
+                return False
+            if c.get("id") in layout.sections:
+                return True
+        return False
+
+    def short_line(p: Tag) -> bool:
+        text = re.sub(r"\s+", " ", p.get_text()).strip()
+        return (0 < len(text) <= PDF_HEAD_MAX and has_letters(text)
+                and not ends_sentence(text) and not starts_lower(text))
+
+    starts = [opens_section(p) for p in paras]
+    for i, p in enumerate(paras):
+        if not starts[i]:
+            continue
+        add_class(p, PDF_SECTION_CLASS)
+        if i in toc or not short_line(p):
+            continue
+        add_class(p, PDF_TITLE_CLASS)
+        # Hasta dos líneas cortas debajo («In the Zone» / «The ADHD Athlete»)
+        for k in range(i + 1, min(i + 3, len(paras))):
+            if starts[k] or k in toc or not short_line(paras[k]):
+                break
+            add_class(paras[k], PDF_SUBTITLE_CLASS)
 
 
 # ─── Extracción EPUB ───────────────────────────────────────────────────────────

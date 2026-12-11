@@ -58,6 +58,17 @@ PARTIAL_SUFFIX = " (parcial)"
 # de su título y número de página, y 2em de márgenes del propio libro.
 FIT_IMAGES_CSS = ("\n/* epub translator: las imágenes caben en la página */\n"
                   "img { max-width: 100%; max-height: calc(100vh - 160px - 2em); object-fit: contain; }\n")
+# Páginas especiales de un libro hecho desde PDF (clases de mark_pdf_sections):
+# sección en página nueva, título centrado e índice sin subrayado
+PDF_LAYOUT_CSS = (
+    "\n/* epub translator: secciones de un libro hecho desde PDF */\n"
+    ".et-pdf-section { page-break-before: always; break-before: page; }\n"
+    "p.et-pdf-title { text-align: center; text-indent: 0; font-weight: bold; font-size: 1.4em;"
+    " margin: 2em 0 0.5em; }\n"
+    "p.et-pdf-subtitle { text-align: center; text-indent: 0; font-style: italic;"
+    " font-size: 1.15em; margin: 0 0 2em; }\n"
+    "p.et-pdf-toc { text-indent: 0; margin: 0.35em 0; }\n"
+    "p.et-pdf-toc a { text-decoration: none; color: inherit; }\n")
 
 # html.parser pasa a minúsculas nombres de etiquetas y atributos, pero en SVG
 # (XML) importan las mayúsculas: sin viewBox/preserveAspectRatio la portada se
@@ -84,10 +95,11 @@ def get_doctype(text: str) -> str:
 
 
 def fit_images(build_dir: Path):
-    """Agrega FIT_IMAGES_CSS a todas las hojas de estilo del libro."""
+    """Agrega FIT_IMAGES_CSS y PDF_LAYOUT_CSS (sus clases solo existen en un
+    libro hecho desde PDF) a todas las hojas de estilo del libro."""
     for css in build_dir.rglob("*.css"):
         with css.open("a", encoding="utf-8") as f:
-            f.write(FIT_IMAGES_CSS)
+            f.write(FIT_IMAGES_CSS + PDF_LAYOUT_CSS)
 
 
 def restore_svg_case(tree):
