@@ -288,7 +288,9 @@ Notas:
    las etiquetas originales, aunque el modelo haya cambiado algún marcador: al libro nunca
    llegan asteriscos. Los links, las llamadas a notas y los saltos de línea van dentro del
    texto como `[texto](1)` y después vuelven a ser lo que eran, así el párrafo se traduce
-   entero; si el modelo pierde alguno, ese párrafo se traduce por fragmentos. La letra capital del comienzo de un capítulo (`<span class="dropcap">W</span>hat`)
+   entero; si el modelo pierde alguno, ese párrafo se traduce por fragmentos. En los libros
+   de matemáticas, los exponentes y subíndices viajan como `<sup>n</sup>` / `<sub>i</sub>`,
+   y las variables sueltas no se traducen (el subíndice *i* salía «yo»). La letra capital del comienzo de un capítulo (`<span class="dropcap">W</span>hat`)
    se traduce junto con su palabra, y la traducción va sin esa decoración, que se veía mal
    en los lectores. Una mayúscula sola (las letras del índice) no se manda al modelo, y un
    fragmento corto sin traducción posible (las letras subrayadas de un acróstico: «th», «aw»)

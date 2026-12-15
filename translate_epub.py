@@ -276,8 +276,10 @@ Otras decisiones:
     («funcio-») y cabeceras en medio del texto. Estas reparaciones sí cambian
     lo que se ve, a propósito, y solo se aplican si el libro parece un PDF:
     al menos 20 números de página en secuencia (o, si la conversión los
-    quitó, 3% de párrafos largos cortados a mitad de oración) y 5% de
-    párrafos que empiezan en minúscula.
+    quitó, 3% de párrafos largos cortados a mitad de oración, entre párrafos
+    de la misma clase) y 5% de párrafos que empiezan en minúscula. Un libro
+    hecho con LaTeX también corta oraciones, pero en fórmulas aparte de otra
+    clase («such that» / <p class="eq">…</p> / «and then…»): no cuenta.
     - Número de página: suelto o pegado al final del texto («giv-252»), solo
       si sigue la secuencia de páginas (así no se tocan índices ni tablas).
     - Cabecera: texto corto que aparece 3+ veces junto a un número de
@@ -301,6 +303,20 @@ Otras decisiones:
       agregan clases (estilo en build_epub.py): el texto no cambia.
     En el libro de prueba quedaron 5331 párrafos de 5919. Lo que falta en
     el original (texto que el PDF perdió) no se puede recuperar.
+
+22. Fórmulas  (is_script, math_fragment, unwrap_math, output_problem)
+    En un libro de matemáticas con fórmulas en HTML (variables en cursiva,
+    exponentes y subíndices en <sup>/<sub>):
+    - Los <sup>/<sub> con letras van dentro del texto como <sup>x</sup> /
+      <sub>x</sub> (modo "md"), no por fragmentos: cada trozo entre
+      fórmulas llegaba solo al modelo («recuerda eso f posee»). Si la
+      traducción pierde o repite uno, el bloque va por fragmentos.
+    - Por fragmentos, un trozo en cursiva, superíndice o subíndice sin
+      palabras de dos letras («i», «f (») no se traduce: el subíndice i
+      salía «yo» y «n(n» salía «n(n(».
+    - El prompt pide copiar fórmulas y variables tal cual. El modelo a veces
+      las pasaba a LaTeX: un $f$ simple se desenvuelve (unwrap_math), y lo
+      que sigue en LaTeX («\pmod») se reintenta (output_problem).
 
 Uso:
     .venv/bin/python translate_epub.py <entrada.epub> --src <idioma> [--tgt es] [--batch 32] [-q]
@@ -417,6 +433,10 @@ CHAT_SYSTEM_PROMPT = (
     "around the corresponding words, and do not add markers that are not in the text. "
     "Keep every link marker [text](n) exactly once, with its number, translating only "
     "the text inside the brackets; leave numbers and ↵ inside the brackets as they are. "
+    "Keep every <sup>x</sup> and <sub>x</sub> tag exactly as it is, attached to the same "
+    "symbol. Copy mathematical expressions, formulas and variables (single "
+    "letters such as a, i, n, x) exactly as written, without translating them; never "
+    "rewrite them as LaTeX and never add $ signs. "
     "The text may be a fragment, a heading, a list item or a made-up phrase used as a "
     "memory aid: translate exactly what it says, word for word if it makes no sense, "
     "or copy it unchanged if it cannot be translated. Never ask for more text, never "
@@ -913,7 +933,7 @@ class Translator:
                 if r.finish_reason is None:
                     continue
                 del active[r.uid]
-                result = clean_output(self.tokenizer.decode(tokens))
+                result = unwrap_math(text, clean_output(self.tokenizer.decode(tokens)))
                 problem = ("cortada por max_tokens" if r.finish_reason == "length"
                            else output_problem(text, result))
                 if problem and attempt == 0:
@@ -1025,7 +1045,30 @@ def output_problem(src: str, out: str) -> str | None:
     # would like me to translate.» pasaba con el margen fijo de 50)
     if len(out) > len(src) * MAX_OUTPUT_RATIO + min(MAX_OUTPUT_MARGIN, 10 + 4 * len(src)):
         return "salida demasiado larga"
+    # Fórmulas reescritas en LaTeX («$f(n) = n$», «\pmod p»): en un libro de
+    # matemáticas el modelo lo hacía con párrafos enteros
+    if any(re.search(pat, out) and not re.search(pat, src) for pat in LATEX_MARKS):
+        return "fórmulas en LaTeX"
     return None
+
+
+LATEX_MARKS = (r"\$", r"\\[A-Za-z]{2,}")
+INLINE_MATH_RE = re.compile(r"\$([^$\\\n]{1,60})\$")
+
+
+def unwrap_math(src: str, out: str) -> str:
+    """Quita el $…$ que el modelo agrega a una fórmula simple («funciones $f$»)
+    si el original no tiene $. Lo que sigue en LaTeX (\\pmod…) lo marca
+    output_problem."""
+    return out if "$" in src else INLINE_MATH_RE.sub(r"\1", out)
+
+
+def math_fragment(node: NavigableString) -> bool:
+    """¿Trozo de fórmula, que no se traduce? En cursiva, superíndice o
+    subíndice y sin ninguna palabra de dos letras o más: «i» (de aᵢ), «f (»,
+    «(a». Solo, el modelo los traducía: el subíndice i salía «yo»."""
+    return (any(p.name in ("em", "i", "var", "sub", "sup") for p in node.parents if p.name)
+            and not re.search(r"[^\W\d_]{2}", str(node)))
 
 
 def is_skipped(node) -> bool:
@@ -1212,6 +1255,29 @@ def drop_extra_links(source: str, result: str) -> str:
     return LINK_RE.sub(keep, re.sub(r"\[([^\[\]]*)\]\(n\)", r"\1", result))
 
 
+# Superíndices y subíndices con letras (2ⁿ, aᵢ) viajan dentro del texto como
+# <sup>x</sup> / <sub>x</sub>, igual que la cursiva como *x*. Por fragmentos,
+# en un libro de matemáticas cada trozo entre fórmulas llegaba solo al modelo:
+# frases rotas («recuerda eso f posee») y variables traducidas (i → «yo»). Con
+# ^{x} el modelo pasaba el párrafo a LaTeX o lo dejaba sin traducir; las
+# etiquetas HTML las respeta. Los que no tienen letras (b², llamadas a notas)
+# siguen como [x](n) (link_kind).
+SCRIPT_TAGS = ("sup", "sub")
+SCRIPT_RE = re.compile(r"<(sup|sub)>([^<>]*)</\1>")
+
+
+def is_script(t: Tag) -> bool:
+    """¿<sup>/<sub> que puede ir como <sup>x</sup>? Solo texto, sin id ni < >."""
+    text = t.get_text()
+    return (t.name in SCRIPT_TAGS and t.find(True) is None and bool(text.strip())
+            and not t.has_attr("id") and not re.search(r"[<>]", text))
+
+
+def same_scripts(source: str, result: str) -> bool:
+    """¿La traducción tiene los mismos <sup>x</sup> / <sub>x</sub> que el original?"""
+    return sorted(SCRIPT_RE.findall(source)) == sorted(SCRIPT_RE.findall(result))
+
+
 def same_links(source: str, result: str) -> bool:
     """¿La traducción tiene cada marcador [x](n) del original exactamente una vez?"""
     return (sorted(m.group(2) for m in LINK_RE.finditer(source))
@@ -1268,10 +1334,15 @@ def block_mode(target: Tag) -> str:
     for t in target.find_all(True):
         if id(t) in skip or any(id(p) in skip for p in t.parents):
             continue
-        if t.name not in INLINE_TAGS or t.name in PRESERVE_TAGS or t.has_attr("id"):
+        if (t.name not in INLINE_TAGS or t.name in PRESERVE_TAGS and not is_script(t)
+                or t.has_attr("id")):
             return "nodes"
     if any(type(c) is not NavigableString for c in target.find_all(string=True)):
         return "nodes"  # comentarios, CDATA...
+    scripts = any(is_script(t) for t in target.find_all(True)
+                  if not any(id(p) in skip for p in t.parents))
+    if scripts and ("*" in target.get_text() or SCRIPT_RE.search(target.get_text())):
+        return "nodes"  # el texto ya trae * o <sup>: el marcador sería ambiguo
     if links:
         # Un span con otros elementos adentro no se puede recuperar después de
         # traducir (restore_inline solo repone elementos sin hijos): ese bloque
@@ -1284,14 +1355,14 @@ def block_mode(target: Tag) -> str:
         text = target.get_text()
         return ("nodes" if nested or format_pieces(target) or any(c in text for c in "*[]")
                 else "md")
-    if any(t.name in MD_TAGS for t in target.find_all(True)):
+    if scripts or any(t.name in MD_TAGS for t in target.find_all(True)):
         return "plain" if "*" in target.get_text() else "md"
     return "plain"
 
 
 def md_elements(target: Tag) -> list[Tag]:
     return [t for t in target.find_all(True)
-            if t.name in MD_TAGS and t.get_text().strip()]
+            if t.name in MD_TAGS and t.get_text().strip() or is_script(t)]
 
 
 def plain_text(target: Tag) -> str:
@@ -1310,7 +1381,8 @@ def encode_md(target: Tag) -> str:
     ("* Hotel*" no es Markdown válido y el modelo lo rompería). Los inline
     que no son de MD_TAGS (span, u, ...) se vuelven transparentes: su texto
     se traduce y restore_inline() intenta recuperar el elemento después.
-    Los links y llamadas a notas van como [texto](n), numerados desde 1."""
+    Los links y llamadas a notas van como [texto](n), numerados desde 1, y los
+    superíndices y subíndices como <sup>x</sup> / <sub>x</sub> (SCRIPT_TAGS)."""
     links = {id(t): n for n, t in enumerate(block_links(target), 1)}
 
     def walk(node) -> str:
@@ -1324,6 +1396,8 @@ def encode_md(target: Tag) -> str:
                 text = "↵" if child.name == "br" else child.get_text()
                 lead, core, trail = split_ws(re.sub(r"\s+", " ", text))
                 parts.append(f"{lead}[{core}]({links[id(child)]}){trail}")
+            elif isinstance(child, Tag) and is_script(child):
+                parts.append(f"<{child.name}>{child.get_text()}</{child.name}>")
             elif isinstance(child, Tag):
                 inner = walk(child)
                 if child.name in MD_TAGS and child.get_text().strip():
@@ -1387,12 +1461,37 @@ def md_to_nodes(text: str, soup, elements: list[Tag]) -> tuple[list, set[int]]:
       formato, nunca el texto, y no queda ningún asterisco suelto.
     Los elementos originales que no se reutilizaron los puede recuperar
     restore_inline() si su texto aparece literal en la traducción."""
+    pools = {mark: deque(e for e in elements if MD_TAGS.get(e.name) == mark)
+             for mark in set(MD_TAGS.values())}
+    scripts = {name: deque(e for e in elements if e.name == name) for name in SCRIPT_TAGS}
+    used: set[int] = set()
+
+    def text_nodes(text: str) -> list:
+        """Texto con <sup>x</sup> / <sub>x</sub> → texto y elementos (solo si
+        el original los tenía: si no, se deja como está)."""
+        if not any(scripts.values()):
+            return [NavigableString(text)]
+        out, pos = [], 0
+        for m in SCRIPT_RE.finditer(text):
+            name = m.group(1)
+            if text[pos:m.start()]:
+                out.append(NavigableString(text[pos:m.start()]))
+            if scripts[name]:
+                src = scripts[name].popleft()
+                used.add(id(src))
+                tag = soup.new_tag(name, attrs=dict(src.attrs))
+            else:
+                tag = soup.new_tag(name)
+            tag.string = m.group(2)
+            out.append(tag)
+            pos = m.end()
+        if text[pos:]:
+            out.append(NavigableString(text[pos:]))
+        return out
+
     tree = parse_md(text)
     if tree is None:
-        return [NavigableString(MD_RE.sub("", text))], set()
-    pools = {mark: deque(e for e in elements if MD_TAGS[e.name] == mark)
-             for mark in set(MD_TAGS.values())}
-    used: set[int] = set()
+        return text_nodes(MD_RE.sub("", text)), used
 
     def plain_text(items) -> str:
         return "".join(it if isinstance(it, str) else plain_text(it[1]) for it in items)
@@ -1401,7 +1500,7 @@ def md_to_nodes(text: str, soup, elements: list[Tag]) -> tuple[list, set[int]]:
         out = []
         for it in items:
             if isinstance(it, str):
-                out.append(NavigableString(it))
+                out.extend(text_nodes(it))
                 continue
             mark, children = it
             inner = build(children)
@@ -1826,9 +1925,10 @@ def translate_block(block: Tag, lookup: Lookup, soup) -> bool:
         ok = result is not None
         if ok:
             result = drop_extra_links(core, result)
-        if ok and not same_links(core, result):
-            # El modelo perdió o repitió un link: se traduce por fragmentos (la
-            # ronda siguiente pide los que falten), para no perder el link
+        if ok and not (same_links(core, result) and same_scripts(core, result)):
+            # El modelo perdió o repitió un link, un superíndice o un
+            # subíndice: se traduce por fragmentos (la ronda siguiente pide los
+            # que falten), para no perderlo
             join_split_words(target)
             mode = "nodes"
         elif ok:
@@ -1840,7 +1940,8 @@ def translate_block(block: Tag, lookup: Lookup, soup) -> bool:
         # texto vecino ya cambió
         keep = mnemonic_pieces(target)
         fragments = [s for s in target.find_all(string=True)
-                     if type(s) is NavigableString and has_letters(s) and not is_skipped(s)]
+                     if type(s) is NavigableString and has_letters(s) and not is_skipped(s)
+                     and not math_fragment(s)]
         for s in fragments:
             lead, trail = keep.get(id(s), ("", ""))
             if lead == "*":
@@ -2076,7 +2177,11 @@ def pdf_layout(root: Path) -> PdfLayout | None:
     tienen líneas en minúscula; por eso hacen falta las dos cosas. Si la
     conversión quitó los números de página, cuentan en su lugar los cortes:
     un párrafo largo sin terminar seguido de uno en minúscula, en al menos
-    PDF_MIN_CUTS de los párrafos (en un libro normal, menos de 2%). Busca sus
+    PDF_MIN_CUTS de los párrafos (en un libro normal, menos de 2%). Solo
+    cuenta un corte entre párrafos de la misma clase: en un libro hecho con
+    LaTeX, una frase que sigue en una fórmula aparte («such that» → <p
+    class="eq">f is continuous…</p> → <p class="noindent">and then…») es
+    intencional y cambia de clase; el corte de una línea de PDF, no. Busca sus
     cabeceras de página: los textos cortos que se repiten, sueltos o pegados
     al final de un párrafo («chil-How Did Such a Smart Kid End Up So
     Scattered?»). None si no parece un PDF."""
@@ -2089,9 +2194,9 @@ def pdf_layout(root: Path) -> PdfLayout | None:
         pages += sum(kind != "head" for kind, _ in found.values())
         page_texts = [re.sub(r"\s+", " ", p.get_text()).strip() for p in paras]
         texts += page_texts
-        lines = [t for t in page_texts if has_letters(t)]
+        lines = [(t, p.get("class")) for t, p in zip(page_texts, paras) if has_letters(t)]
         cuts += sum(len(a) >= PDF_LINE_MIN and a[-1] not in SENTENCE_END and starts_lower(b)
-                    for a, b in zip(lines, lines[1:]))
+                    and ca == cb for (a, ca), (b, cb) in zip(lines, lines[1:]))
         # Cabecera: junto a un número de página (o con el número en la misma
         # línea), con mayúscula inicial, al menos dos palabras, sin cifras ni
         # coma final. Así no cuentan las entradas de un índice («games and,»)
