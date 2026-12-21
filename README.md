@@ -6,7 +6,8 @@ Traduce libros EPUB en tu Mac con Apple Silicon usando
 envía a ningún servicio.
 
 - **Conserva el libro:** traduce párrafo por párrafo y mantiene la estructura, la cursiva y
-  la negrita, los links, las notas al pie y el índice.
+  la negrita, los links, las notas al pie y el índice. También traduce la descripción del
+  libro y el texto alternativo de las imágenes.
 - **Rápido:** traduce varios párrafos en paralelo. En un M5 Pro, una novela de ~3000 párrafos
   tarda unos 27 minutos con el modelo por defecto (11 con el más rápido).
 - **Retomable:** cada párrafo traducido se guarda al instante. Si se corta (Ctrl+C, un cierre

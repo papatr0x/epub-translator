@@ -316,7 +316,19 @@ Otras decisiones:
       salía «yo» y «n(n» salía «n(n(».
     - El prompt pide copiar fórmulas y variables tal cual. El modelo a veces
       las pasaba a LaTeX: un $f$ simple se desenvuelve (unwrap_math), y lo
-      que sigue en LaTeX («\pmod») se reintenta (output_problem).
+      que sigue en LaTeX («\\pmod») se reintenta (output_problem).
+
+23. Texto alternativo y descripción  (translate_alt, translate_fragment)
+    - El alt de las imágenes se traduce si describe la imagen con palabras:
+      no se mandan nombres de archivo, palabras genéricas («Figure», «PNG»)
+      ni fórmulas (describes). No cuenta para el corte del EPUB parcial: un
+      libro traducido antes se sigue armando entero, con esos alt en el
+      original hasta que se relance la traducción. En las páginas sin texto
+      (portadas), que build_epub.py copia tal cual, se cambia solo el
+      atributo, sin re-serializar (translate_alts_raw).
+    - <dc:description> del OPF (la ficha del libro en el lector) trae HTML
+      escapado: se traduce como los párrafos del libro, unidad por unidad, y
+      queda en el original si falta alguna.
 
 Uso:
     .venv/bin/python translate_epub.py <entrada.epub> --src <idioma> [--tgt es] [--batch 32] [-q]
@@ -335,6 +347,7 @@ import copy
 import difflib
 import functools
 import hashlib
+import html
 import json
 import os
 import posixpath
@@ -2558,6 +2571,14 @@ def opf_title_texts(src_dir: Path) -> list[str]:
             if t.text and has_letters(t.text)]
 
 
+def opf_descriptions(src_dir: Path) -> list[str]:
+    """Descripciones del libro en el OPF (<dc:description>), como HTML: el
+    lector las muestra en la ficha del libro (translate_fragment)."""
+    tree = etree.parse(str(find_opf(src_dir)))
+    return [t.text for t in tree.iterfind(".//{*}metadata/{*}description")
+            if t.text and has_letters(t.text)]
+
+
 # ─── Confirmación ──────────────────────────────────────────────────────────────
 
 def is_interactive() -> bool:
@@ -2887,6 +2908,18 @@ def apply_translations(html_file: Path, lookup: Lookup, quotes: str | None = Non
     text = html_file.read_text(encoding="utf-8")
     soup = normalize_html(text, book_style(book_root(html_file)))
     units = collect_units(soup)
+    incomplete = translate_units(soup, units, lookup, quotes)
+    # Los alt no cuentan como incompletos: un libro traducido antes de que se
+    # tradujeran se sigue armando entero (con esos alt en el original).
+    for tag in soup.find_all(alt=True):
+        if not is_skipped(tag):
+            translate_alt(tag, lookup)
+    return soup, text, len(units), incomplete
+
+
+def translate_units(soup, units: list, lookup: Lookup, quotes: str | None) -> int:
+    """Traduce las unidades; devuelve cuántas quedaron sin traducción. Pide
+    todas aunque falte alguna: al planificar, el lookup anota cada una."""
     incomplete = 0
     for u in units:
         ok = (translate_block(u, lookup, soup) if isinstance(u, Tag)
@@ -2894,7 +2927,68 @@ def apply_translations(html_file: Path, lookup: Lookup, quotes: str | None = Non
         incomplete += not ok
         if ok and quotes == "es":
             spanish_quotes(u)
-    return soup, text, len(units), incomplete
+    return incomplete
+
+
+FILE_NAME_RE = re.compile(r"\S+\.\w{2,4}")
+
+
+def describes(text: str) -> bool:
+    """¿Un alt que describe la imagen con palabras? No lo son un nombre de
+    archivo («cover_small.tif»), una palabra genérica («Figure», «PNG») ni una
+    fórmula («∠EAF = 90◦ − ∠BAE», «sin(α/2) = sin(β)»): tiene un signo igual,
+    y sus siglas y funciones repetidas no cuentan como palabras distintas. En
+    un alfabeto sin mayúsculas, una palabra de 4+ letras ya es una frase."""
+    if FILE_NAME_RE.fullmatch(text) or "=" in text:
+        return False
+    words = set(re.findall(r"[^\W\d_]{3,}", text))
+    cased = [w for w in words if w.lower() != w.upper()]
+    return (sum(not w.isupper() for w in cased) >= 2
+            or any(len(w) >= 4 for w in words if w.lower() == w.upper()))
+
+
+def alt_translation(alt: str, lookup: Lookup) -> str | None:
+    """Traducción del texto alternativo de una imagen (lo leen los lectores de
+    pantalla y se ve si la imagen no carga), o None si no se traduce."""
+    lead, core, trail = split_ws(alt)
+    if not describes(core):
+        return None
+    result = lookup_core(core, lookup)
+    if not result:
+        return None
+    if "*" not in core:
+        result = MD_RE.sub("", result)
+    return lead + drop_cut_marks(core, result) + trail
+
+
+def translate_alt(tag: Tag, lookup: Lookup):
+    result = alt_translation(tag["alt"], lookup)
+    if result is not None:
+        tag["alt"] = result
+
+
+ALT_ATTR_RE = re.compile(r"""(\salt=)(["'])(.*?)\2""", re.DOTALL)
+
+
+def translate_alts_raw(text: str, lookup: Lookup) -> str:
+    """Traduce los alt en el HTML sin parsearlo, para los archivos sin texto
+    (portadas) que build_epub.py copia tal cual: re-serializarlos podía
+    romper un SVG."""
+    def replace(m: re.Match) -> str:
+        result = alt_translation(html.unescape(m.group(3)), lookup)
+        return (m.group(0) if result is None
+                else m.group(1) + m.group(2) + html.escape(result) + m.group(2))
+    return ALT_ATTR_RE.sub(replace, text)
+
+
+def translate_fragment(fragment: str, lookup: Lookup, quotes: str | None = None) -> str | None:
+    """HTML suelto que no está en los archivos del libro: la descripción del
+    OPF (<dc:description>), que suele traer su HTML escapado. Devuelve el HTML
+    traducido, o None si falta alguna traducción."""
+    soup = BeautifulSoup(fragment, "html.parser")
+    if translate_units(soup, collect_units(soup), lookup, quotes):
+        return None
+    return str(soup)
 
 
 def run(input_epub: Path, src_lang: str, tgt_lang: str, ask: bool = True) -> bool:
@@ -2913,6 +3007,7 @@ def run(input_epub: Path, src_lang: str, tgt_lang: str, ask: bool = True) -> boo
     ncx_texts = ([split_ws(t.text)[1] for t in ncx_label_nodes(etree.parse(str(ncx)))]
                  if ncx and ncx.exists() else [])
     title_texts = opf_title_texts(src_dir)
+    descriptions = opf_descriptions(src_dir)
     # Glosario de nombres: se crea una vez por libro, antes de planificar, porque
     # cambia qué párrafos hay que traducir (punto 17). TranslateGemma no sigue
     # las instrucciones que hacen falta para crearlo.
@@ -2956,6 +3051,8 @@ def run(input_epub: Path, src_lang: str, tgt_lang: str, ask: bool = True) -> boo
             # Título del libro y títulos del índice primero (cortos, útiles en un parcial)
             for t in title_texts + ncx_texts:
                 lookup_core(t, lookup)
+            for d in descriptions:
+                translate_fragment(d, lookup)
             total = incomplete = 0
             for f in html_files:
                 _, _, n, inc = apply_translations(f, lookup)

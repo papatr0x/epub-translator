@@ -45,7 +45,7 @@ from lxml import etree
 from translate_epub import (
     DEFAULT_TARGET_LANG, TranslationCache, apply_translations,
     add_model_argument, book_dirs, cache_path, enforce_names, find_ncx, find_opf,
-    glossary_names, load_notes,
+    glossary_names, load_notes, translate_alts_raw, translate_fragment,
     ncx_label_nodes, resolve_href, resolve_model, spine_files, split_ws,
 )
 
@@ -143,9 +143,9 @@ def translate_text(text: str, cache: TranslationCache) -> str:
 
 
 def update_opf(opf: Path, dropped: set[Path], cache: TranslationCache, tgt_lang: str,
-               partial: bool) -> set[Path]:
-    """Ajusta idioma, título, spine, manifest y guide. Devuelve los archivos
-    del manifest marcados como nav (EPUB3)."""
+               partial: bool, lookup, quotes: str | None) -> set[Path]:
+    """Ajusta idioma, título, descripción, spine, manifest y guide. Devuelve
+    los archivos del manifest marcados como nav (EPUB3)."""
     tree = etree.parse(str(opf))
     nav_files: set[Path] = set()
     dropped_ids = set()
@@ -167,6 +167,11 @@ def update_opf(opf: Path, dropped: set[Path], cache: TranslationCache, tgt_lang:
     for title in tree.iterfind(".//{*}metadata/{*}title"):
         if title.text:
             title.text = translate_text(title.text, cache) + (PARTIAL_SUFFIX if partial else "")
+    # La descripción es HTML escapado: se traduce como los párrafos del libro
+    # y queda en el original si falta alguna parte.
+    for desc in tree.iterfind(".//{*}metadata/{*}description"):
+        if desc.text:
+            desc.text = translate_fragment(desc.text, lookup, quotes) or desc.text
     tree.write(str(opf), xml_declaration=True, encoding="utf-8")
     return nav_files
 
@@ -292,7 +297,8 @@ def build(input_epub: Path, output_epub: Path | None, src_lang: str, tgt_lang: s
         return build_dir / path.relative_to(src_dir)
 
     dropped_build = {in_build(p) for p in dropped}
-    nav_files = update_opf(in_build(find_opf(src_dir)), dropped_build, cache, tgt_lang, partial)
+    nav_files = update_opf(in_build(find_opf(src_dir)), dropped_build, cache, tgt_lang, partial,
+                           lookup, quotes)
     ncx = find_ncx(src_dir)
     if ncx and ncx.exists():
         update_ncx(in_build(ncx), dropped_build, cache, partial)
@@ -305,7 +311,14 @@ def build(input_epub: Path, output_epub: Path | None, src_lang: str, tgt_lang: s
         if target in nav_files:
             prune_nav(soup, target, dropped_build)
         elif not n:
-            continue  # sin texto (p. ej. portada SVG): se deja el original intacto
+            # Sin texto (p. ej. portada SVG): se deja el original intacto, salvo
+            # los alt traducidos, que se cambian sin re-serializar. Se lee en
+            # bytes: read_text convertiría los saltos de línea \r\n.
+            raw = f.read_bytes().decode("utf-8")
+            patched = translate_alts_raw(raw, lookup)
+            if patched != raw:
+                target.write_bytes(patched.encode("utf-8"))
+            continue
         target.write_bytes(fix_xhtml(str(soup), get_doctype(text)))
 
     print(f"[build] {'Parcial' if partial else 'Completo'}: {len(kept)}/{len(spine)} "
