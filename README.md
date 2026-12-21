@@ -316,8 +316,10 @@ Notas:
 6. **Caché:** cada traducción se agrega a un archivo JSONL apenas termina. La clave es un hash
    de modelo + idiomas + texto: lo repetido se traduce una sola vez.
 
-El detalle de las optimizaciones (por qué es rápido, cómo retoma) está en el docstring de
-[`translate_epub.py`](translate_epub.py). Las convenciones de código están en
+El código está en el paquete [`epub_translate/`](epub_translate/); los scripts de la raíz solo
+lo llaman. El detalle de las optimizaciones (por qué es rápido, cómo retoma) y qué hace cada
+módulo están en su docstring ([`epub_translate/__init__.py`](epub_translate/__init__.py)).
+Las convenciones de código están en
 [`code-style.md`](code-style.md).
 
 ## Tests

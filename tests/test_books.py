@@ -5,7 +5,7 @@ antes del cambio. Por cada libro con caché en work/:
 - identidad: cada HTML pasado por apply_translations con un "traductor" que
   devuelve el mismo texto (la segmentación y la reconstrucción no pierden ni
   cambian nada);
-- pendientes: cuántos textos pediría translate_epub.py al modelo (un cambio
+- pendientes: cuántos textos pediría la traducción al modelo (un cambio
   en la segmentación cambia las claves de caché y los vuelve a pedir);
 - EPUB: el libro armado con build_epub.py, archivo por archivo.
 
@@ -30,8 +30,21 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import build_epub as B  # noqa: E402
-import translate_epub as T  # noqa: E402
+from epub_translate.book import apply_translations  # noqa: E402
+from epub_translate.build import build  # noqa: E402
+from epub_translate.cache import TranslationCache  # noqa: E402
+from epub_translate.config import SCRIPT_DIR, WORK_ROOT  # noqa: E402
+from epub_translate.epub import (  # noqa: E402
+    book_dirs,
+    cache_path,
+    opf_descriptions,
+    opf_title_texts,
+    resolve_model,
+    spine_files,
+)
+from epub_translate.notes import load_notes  # noqa: E402
+from epub_translate.text import output_problem  # noqa: E402
+from epub_translate.units import lookup_core, translate_fragment  # noqa: E402
 
 SNAPSHOTS = Path(__file__).resolve().parent / "snapshots"
 UPDATE = os.environ.get("UPDATE_SNAPSHOTS") == "1"
@@ -40,8 +53,8 @@ UPDATE = os.environ.get("UPDATE_SNAPSHOTS") == "1"
 def books() -> list[tuple[Path, str, str]]:
     """(EPUB original, idioma origen, destino) de cada libro traducido en work/."""
     found = []
-    for d in sorted(T.WORK_ROOT.iterdir()) if T.WORK_ROOT.exists() else []:
-        epub = T.SCRIPT_DIR / f"{d.name}.epub"
+    for d in sorted(WORK_ROOT.iterdir()) if WORK_ROOT.exists() else []:
+        epub = SCRIPT_DIR / f"{d.name}.epub"
         if not (d / "src" / "mimetype").exists() or not (d / "modelo.txt").exists():
             continue
         for cache in sorted(d.glob("cache_*.jsonl")):
@@ -58,40 +71,40 @@ def digest(data: bytes | str) -> str:
 
 
 def identity(src_dir: Path) -> dict[str, str]:
-    return {f.relative_to(src_dir).as_posix(): digest(str(T.apply_translations(f, lambda t: t)[0]))
-            for f in T.spine_files(src_dir)}
+    return {f.relative_to(src_dir).as_posix(): digest(str(apply_translations(f, lambda t: t)[0]))
+            for f in spine_files(src_dir)}
 
 
-def pending(epub: Path, src: str, tgt: str, src_dir: Path) -> int:
+def pending(epub: Path, src: str, tgt: str, src_dir: Path, model: str) -> int:
     """Textos que pediría la primera ronda de run() (misma regla que su lookup)."""
-    cache = T.TranslationCache(T.cache_path(T.book_dirs(epub)[0], src, tgt), src, tgt,
-                               read_only=True, notes=T.load_notes(epub, src, tgt))
+    cache = TranslationCache(cache_path(book_dirs(epub)[0], src, tgt), src, tgt, model=model,
+                             read_only=True, notes=load_notes(epub, src, tgt))
     missing = set()
 
     def lookup(text):
         result = cache.get(text)
-        if result is not None and T.output_problem(text, result):
+        if result is not None and output_problem(text, result):
             result = None
         if result is None or cache.is_failed(text):
             missing.add(text)
         return result
 
-    for t in T.opf_title_texts(src_dir):
-        T.lookup_core(t, lookup)
-    for d in T.opf_descriptions(src_dir):
-        T.translate_fragment(d, lookup)
-    for f in T.spine_files(src_dir):
-        T.apply_translations(f, lookup)
+    for t in opf_title_texts(src_dir):
+        lookup_core(t, lookup)
+    for d in opf_descriptions(src_dir):
+        translate_fragment(d, lookup)
+    for f in spine_files(src_dir):
+        apply_translations(f, lookup)
     return len(missing)
 
 
-def built(epub: Path, src: str, tgt: str) -> tuple[dict[str, str], str]:
+def built(epub: Path, src: str, tgt: str, model: str) -> tuple[dict[str, str], str]:
     """Archivos del EPUB armado (hash) y el resumen que imprime build_epub.py."""
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / "book.epub"
         log = io.StringIO()
         with contextlib.redirect_stdout(log):
-            B.build(epub, out, src, tgt)
+            build(epub, out, src, tgt, model)
         with zipfile.ZipFile(out) as z:
             files = {n: digest(z.read(n)) for n in z.namelist()}
     summary = " ".join(line for line in log.getvalue().splitlines()
@@ -100,10 +113,10 @@ def built(epub: Path, src: str, tgt: str) -> tuple[dict[str, str], str]:
 
 
 def snapshot(epub: Path, src: str, tgt: str) -> dict:
-    T.resolve_model(epub, None)
-    src_dir = T.book_dirs(epub)[1]
-    files, summary = built(epub, src, tgt)
-    return {"identity": identity(src_dir), "pending": pending(epub, src, tgt, src_dir),
+    model = resolve_model(epub, None).repo
+    src_dir = book_dirs(epub)[1]
+    files, summary = built(epub, src, tgt, model)
+    return {"identity": identity(src_dir), "pending": pending(epub, src, tgt, src_dir, model),
             "summary": summary, "epub": files}
 
 

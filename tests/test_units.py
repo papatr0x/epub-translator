@@ -7,6 +7,7 @@ texto se le pide y cómo vuelve la respuesta al HTML.
 
 import json
 import sys
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,7 +15,21 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import translate_epub as T  # noqa: E402
+from epub_translate.cache import TranslationCache  # noqa: E402
+from epub_translate.names import enforce_names, glossary_names  # noqa: E402
+from epub_translate.notes import Note, notes_block, parse_notes  # noqa: E402
+from epub_translate.review import agreement_only, gender_suspect  # noqa: E402
+from epub_translate.text import output_problem, split_ws, unwrap_math  # noqa: E402
+from epub_translate.units import (  # noqa: E402
+    collect_units,
+    describes,
+    drop_extra_links,
+    keep_edge_punctuation,
+    translate_alt,
+    translate_alts_raw,
+    translate_fragment,
+    translate_units,
+)
 
 
 def render(html: str, translate=lambda t: t, quotes=None):
@@ -26,7 +41,7 @@ def render(html: str, translate=lambda t: t, quotes=None):
         asked.append(text)
         return translate(text)
 
-    incomplete = T.translate_units(soup, T.collect_units(soup), lookup, quotes)
+    incomplete = translate_units(soup, collect_units(soup), lookup, quotes)
     return str(soup), asked, incomplete
 
 
@@ -136,70 +151,70 @@ class Fallbacks(unittest.TestCase):
 
 class OutputProblem(unittest.TestCase):
     def test_good_translation(self):
-        self.assertIsNone(T.output_problem("Hello world.", "Hola mundo."))
+        self.assertIsNone(output_problem("Hello world.", "Hola mundo."))
 
     def test_empty(self):
-        self.assertEqual(T.output_problem("Hello", ""), "salida vacía")
+        self.assertEqual(output_problem("Hello", ""), "salida vacía")
 
     def test_repetition_loop(self):
-        self.assertEqual(T.output_problem("Go on.", "sigue " * 9), "bucle de repetición")
+        self.assertEqual(output_problem("Go on.", "sigue " * 9), "bucle de repetición")
 
     def test_explanation_instead_of_translation(self):
-        self.assertEqual(T.output_problem(
+        self.assertEqual(output_problem(
             "th", "Please provide the text you would like me to translate."),
             "salida demasiado larga")
 
     def test_latex_not_in_source(self):
-        self.assertEqual(T.output_problem("x mod p", "x \\pmod p"), "fórmulas en LaTeX")
-        self.assertIsNone(T.output_problem("It costs $5.", "Cuesta $5."))
+        self.assertEqual(output_problem("x mod p", "x \\pmod p"), "fórmulas en LaTeX")
+        self.assertIsNone(output_problem("It costs $5.", "Cuesta $5."))
 
     def test_unwrap_simple_math(self):
-        self.assertEqual(T.unwrap_math("functions f", "funciones $f$"), "funciones f")
-        self.assertEqual(T.unwrap_math("costs $5 or $6", "$5 o $6"), "$5 o $6")
+        self.assertEqual(unwrap_math("functions f", "funciones $f$"), "funciones f")
+        self.assertEqual(unwrap_math("costs $5 or $6", "$5 o $6"), "$5 o $6")
 
 
 class TextHelpers(unittest.TestCase):
     def test_split_ws(self):
-        self.assertEqual(T.split_ws("  a b \n"), ("  ", "a b", " \n"))
-        self.assertEqual(T.split_ws("   "), ("   ", "", ""))
+        self.assertEqual(split_ws("  a b \n"), ("  ", "a b", " \n"))
+        self.assertEqual(split_ws("   "), ("   ", "", ""))
 
     def test_drop_extra_links(self):
-        self.assertEqual(T.drop_extra_links("plain", "un [título](n) y [x](3)"),
+        self.assertEqual(drop_extra_links("plain", "un [título](n) y [x](3)"),
                          "un título y x")
-        self.assertEqual(T.drop_extra_links("[a](1)", "[a](1) [a](1)"), "[a](1) a")
+        self.assertEqual(drop_extra_links("[a](1)", "[a](1) [a](1)"), "[a](1) a")
 
     def test_keep_edge_punctuation(self):
-        self.assertEqual(T.keep_edge_punctuation(", such as the family", "como la familia"),
+        self.assertEqual(keep_edge_punctuation(", such as the family", "como la familia"),
                          ", como la familia")
-        self.assertEqual(T.keep_edge_punctuation("and then:", "y luego"), "y luego:")
+        self.assertEqual(keep_edge_punctuation("and then:", "y luego"), "y luego:")
 
 
 class AltAndDescription(unittest.TestCase):
     def test_describes(self):
         for text in ("Map 1. The Austrian Republic, 2006", "Карта Австрии", "这是一张地图"):
-            self.assertTrue(T.describes(text), text)
+            self.assertTrue(describes(text), text)
         for text in ("Figure", "PNG", "cover_small.tif", "Figure 3",
                      "x = 2n + 7", "sin(α/2) |OD| = |OA| sin(γ + β/2)"):
-            self.assertFalse(T.describes(text), text)
+            self.assertFalse(describes(text), text)
 
     def test_alt_in_parsed_page(self):
         soup = BeautifulSoup('<p>Text</p><img alt="Map of the city"/><img alt="PNG"/>',
                              "html.parser")
         for tag in soup.find_all(alt=True):
-            T.translate_alt(tag, lambda t: "*Mapa* de la ciudad")
+            translate_alt(tag, lambda t: "*Mapa* de la ciudad")
         self.assertEqual([t["alt"] for t in soup.find_all("img")],
                          ["Mapa de la ciudad", "PNG"])
 
     def test_alts_raw_keeps_the_rest_byte_for_byte(self):
         raw = '<svg viewBox="0 0 1 1"/>\r\n<img alt="Map of the river &amp; city"/>\r\n'
-        out = T.translate_alts_raw(raw, lambda t: 'Mapa "del" río & ciudad')
+        out = translate_alts_raw(raw, lambda t: 'Mapa "del" río & ciudad')
         self.assertEqual(out, '<svg viewBox="0 0 1 1"/>\r\n'
                               '<img alt="Mapa &quot;del&quot; río &amp; ciudad"/>\r\n')
 
     def test_fragment(self):
-        self.assertEqual(T.translate_fragment("<P><B>Bold</B> text</P>", str.upper),
+        self.assertEqual(translate_fragment("<P><B>Bold</B> text</P>", str.upper),
                          "<p><b>BOLD</b> TEXT</p>")
-        self.assertIsNone(T.translate_fragment("<p>One</p><p>Two</p>",
+        self.assertIsNone(translate_fragment("<p>One</p><p>Two</p>",
                                                lambda t: None if t == "Two" else t))
 
 
@@ -212,7 +227,7 @@ class Cache(unittest.TestCase):
         self.dir.cleanup()
 
     def open(self, **kw):
-        return T.TranslationCache(self.path, "en", "es", **kw)
+        return TranslationCache(self.path, "en", "es", model=kw.pop("model", "m/x"), **kw)
 
     def test_last_entry_wins_and_flags_follow_it(self):
         c = self.open()
@@ -238,7 +253,7 @@ class Cache(unittest.TestCase):
         self.assertEqual(self.open(read_only=True).get("a"), "b")
 
     def test_notes_are_part_of_the_key(self):
-        note = T.Note(T.re.compile("Vienna", T.re.IGNORECASE), "Write Viena.", "x:1")
+        note = Note(re.compile("Vienna", re.IGNORECASE), "Write Viena.", "x:1")
         plain = self.open()
         plain.put("Vienna is big.", "Vienna es grande.")
         plain.put("Rome is big.", "Roma es grande.")
@@ -251,12 +266,7 @@ class Cache(unittest.TestCase):
         c = self.open()
         c.put("Hello", "Hola")
         c.close()
-        old = T.MODEL_NAME
-        try:
-            T.MODEL_NAME = "other/model"
-            self.assertIsNone(self.open(read_only=True).get("Hello"))
-        finally:
-            T.MODEL_NAME = old
+        self.assertIsNone(self.open(read_only=True, model="other/model").get("Hello"))
 
 
 class Notes(unittest.TestCase):
@@ -265,35 +275,35 @@ class Notes(unittest.TestCase):
             p = Path(d) / "n.md"
             p.write_text("Intro ignored\n## \\bknips\n<!-- stats\nmore -->\nUse «chasquear».\n"
                          "## Vienna\nWrite Viena.\n", encoding="utf-8")
-            notes = T.parse_notes(p)
+            notes = parse_notes(p)
         self.assertEqual([(n.text, n.origin) for n in notes],
                          [("Use «chasquear».", "n.md:2"), ("Write Viena.", "n.md:6")])
-        block = T.notes_block(notes, "In VIENNA", "es")
+        block = notes_block(notes, "In VIENNA", "es")
         self.assertIn("- Write Viena.", block)
         self.assertNotIn("chasquear", block)
-        self.assertEqual(T.notes_block(notes, "Nothing here", "es"), "")
+        self.assertEqual(notes_block(notes, "Nothing here", "es"), "")
 
     def test_enforce_names(self):
-        names = T.glossary_names([T.Note(T.re.compile(r"\bFerdinand\b"),
+        names = glossary_names([Note(re.compile(r"\bFerdinand\b"),
                                          "Escribe «Ferdinand» siempre como «Fernando».", "x")])
-        self.assertEqual(T.enforce_names("Ferdinand won.", "Ferdinand ganó.", names),
+        self.assertEqual(enforce_names("Ferdinand won.", "Ferdinand ganó.", names),
                          "Fernando ganó.")
-        self.assertEqual(T.enforce_names("Ferdinand Raimund wrote.",
+        self.assertEqual(enforce_names("Ferdinand Raimund wrote.",
                                          "Ferdinand Raimund escribió.", names),
                          "Ferdinand Raimund escribió.")
-        self.assertEqual(T.enforce_names("He won.", "Ferdinand ganó.", names),
+        self.assertEqual(enforce_names("He won.", "Ferdinand ganó.", names),
                          "Ferdinand ganó.")
 
 
 class GenderReview(unittest.TestCase):
     def test_suspect(self):
-        self.assertTrue(T.gender_suspect("el agitación"))
-        self.assertTrue(T.gender_suspect("la vestíbulo"))
-        self.assertFalse(T.gender_suspect("la mano y el pie"))
+        self.assertTrue(gender_suspect("el agitación"))
+        self.assertTrue(gender_suspect("la vestíbulo"))
+        self.assertFalse(gender_suspect("la mano y el pie"))
 
     def test_agreement_only(self):
-        self.assertTrue(T.agreement_only("la vestíbulo oscuro", "el vestíbulo oscuro"))
-        self.assertFalse(T.agreement_only("la vestíbulo oscuro", "el pasillo oscuro"))
+        self.assertTrue(agreement_only("la vestíbulo oscuro", "el vestíbulo oscuro"))
+        self.assertFalse(agreement_only("la vestíbulo oscuro", "el pasillo oscuro"))
 
 
 if __name__ == "__main__":

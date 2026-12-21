@@ -48,7 +48,13 @@ import unicodedata
 from pathlib import Path
 from typing import Callable
 
-import translate_epub as T
+from epub_translate.book import apply_translations
+from epub_translate.cache import TranslationCache
+from epub_translate.cli import add_model_argument
+from epub_translate.config import BATCH_SIZE, DEFAULT_TARGET_LANG, ModelSpec
+from epub_translate.epub import book_dirs, cache_path, extract_epub, resolve_model, spine_files
+from epub_translate.llm import Translator
+from epub_translate.notes import Note, load_notes
 
 # ─── Config ────────────────────────────────────────────────────────────────────
 
@@ -118,7 +124,7 @@ def strip_suffix(word: str) -> str:
 
 
 def find_candidates(texts: list[str], src_lang: str, limit: int,
-                    notes: list[T.Note]) -> list[Candidate]:
+                    notes: list[Note]) -> list[Candidate]:
     """Familias de palabras frecuentes en el libro y raras en el idioma general.
 
     Se reparte el cupo entre palabras que suelen ir en minúscula (verbos,
@@ -257,11 +263,11 @@ class Finding:
         return "; ".join(parts)
 
 
-Translate = Callable[[T.TranslationCache, list[str]], None]
+Translate = Callable[[TranslationCache, list[str]], None]
 
 
-def probe(cands: list[Candidate], units: list[str], samples: int, book_cache: T.TranslationCache,
-          probe_cache: T.TranslationCache, translate: Translate, tgt_lang: str) -> list[Finding]:
+def probe(cands: list[Candidate], units: list[str], samples: int, book_cache: TranslationCache,
+          probe_cache: TranslationCache, translate: Translate, tgt_lang: str) -> list[Finding]:
     """Traduce oraciones marcadas (caché de prueba) y párrafos (caché del libro,
     reutilizada después al traducir) y arma un Finding por candidata."""
     occs = {c.stem: sample_occurrences(c, units, samples) for c in cands}
@@ -290,11 +296,11 @@ def probe(cands: list[Candidate], units: list[str], samples: int, book_cache: T.
 
 # ─── Propuesta ─────────────────────────────────────────────────────────────────
 
-def sentence_translation(probe_cache: T.TranslationCache, occ: Occurrence) -> str:
+def sentence_translation(probe_cache: TranslationCache, occ: Occurrence) -> str:
     return MARK_RE.sub(r"\1", probe_cache.get(occ.marked) or "")
 
 
-def proposal_entry(f: Finding, probe_cache: T.TranslationCache) -> str:
+def proposal_entry(f: Finding, probe_cache: TranslationCache) -> str:
     c = f.cand
     forms = ", ".join(w for w, _ in c.forms.most_common(5))
     main = c.forms.most_common(1)[0][0]
@@ -324,7 +330,7 @@ def proposal_path(input_epub: Path) -> Path:
 
 
 def write_proposal(input_epub: Path, src_lang: str, tgt_lang: str, findings: list[Finding],
-                   probe_cache: T.TranslationCache) -> Path:
+                   probe_cache: TranslationCache) -> Path:
     path = proposal_path(input_epub)
     flagged = [f for f in findings if f.flagged]
     header = PROPOSAL_HEADER.format(book=input_epub.name, date=time.strftime("%Y-%m-%d"),
@@ -347,28 +353,29 @@ def book_units(src_dir: Path) -> list[str]:
         units.append(text)
         return None
 
-    for f in T.spine_files(src_dir):
-        T.apply_translations(f, lookup)
+    for f in spine_files(src_dir):
+        apply_translations(f, lookup)
     return list(dict.fromkeys(units))
 
 
-def run(input_epub: Path, src_lang: str, tgt_lang: str, limit: int, samples: int) -> Path:
-    work_dir, src_dir = T.book_dirs(input_epub)
-    T.extract_epub(input_epub, src_dir)
-    notes = T.load_notes(input_epub, src_lang, tgt_lang)
+def run(input_epub: Path, src_lang: str, tgt_lang: str, limit: int, samples: int,
+        spec: ModelSpec, batch: int) -> Path:
+    work_dir, src_dir = book_dirs(input_epub)
+    extract_epub(input_epub, src_dir)
+    notes = load_notes(input_epub, src_lang, tgt_lang)
     units = book_units(src_dir)
     cands = find_candidates([u.replace("*", "") for u in units], src_lang, limit, notes)
     print(f"[detect] {len(units)} textos en el libro; {len(cands)} candidatas "
           f"(sin contar {len(notes)} con nota).", flush=True)
 
-    book_cache = T.TranslationCache(T.cache_path(work_dir, src_lang, tgt_lang), src_lang,
-                                    tgt_lang, notes=notes)
+    book_cache = TranslationCache(cache_path(work_dir, src_lang, tgt_lang), src_lang,
+                                  tgt_lang, model=spec.repo, notes=notes)
     # Sin notas: se quiere ver cómo entiende el modelo cada palabra por sí solo
-    probe_cache = T.TranslationCache(work_dir / f"detect_{src_lang}-{tgt_lang}.jsonl",
-                                     src_lang, tgt_lang)
-    translator = T.Translator(src_lang, tgt_lang, book_cache)
+    probe_cache = TranslationCache(work_dir / f"detect_{src_lang}-{tgt_lang}.jsonl",
+                                   src_lang, tgt_lang, model=spec.repo)
+    translator = Translator(src_lang, tgt_lang, book_cache, spec, batch)
 
-    def translate(cache: T.TranslationCache, texts: list[str]):
+    def translate(cache: TranslationCache, texts: list[str]):
         translator.cache = cache
         translator.translate_many(texts, set())
 
@@ -400,23 +407,23 @@ def main():
     parser.add_argument("input", type=Path, help="EPUB de entrada")
     parser.add_argument("--src", required=True,
                         help="idioma origen, código ISO (ej. de, en, fr, pt-BR); obligatorio")
-    parser.add_argument("--tgt", default=T.DEFAULT_TARGET_LANG, help="idioma destino (ej. es)")
+    parser.add_argument("--tgt", default=DEFAULT_TARGET_LANG, help="idioma destino (ej. es)")
     parser.add_argument("--candidatas", type=int, default=DEFAULT_CANDIDATES,
                         help=f"palabras a revisar (default {DEFAULT_CANDIDATES})")
     parser.add_argument("--muestras", type=int, default=DEFAULT_SAMPLES,
                         help=f"apariciones a probar por palabra (default {DEFAULT_SAMPLES})")
-    parser.add_argument("--batch", type=int, default=T.BATCH_SIZE,
-                        help=f"textos en paralelo (default {T.BATCH_SIZE})")
-    T.add_model_argument(parser)
+    parser.add_argument("--batch", type=int, default=BATCH_SIZE,
+                        help=f"textos en paralelo (default {BATCH_SIZE})")
+    add_model_argument(parser)
     args = parser.parse_args()
-    T.BATCH_SIZE = args.batch
 
     input_epub = args.input.resolve()
     if not input_epub.exists():
         print(f"❌ No existe: {input_epub}")
         sys.exit(1)
-    print(f"Modelo: {T.resolve_model(input_epub, args.modelo)}")
-    run(input_epub, args.src, args.tgt, args.candidatas, args.muestras)
+    spec = resolve_model(input_epub, args.modelo)
+    print(f"Modelo: {spec.repo}")
+    run(input_epub, args.src, args.tgt, args.candidatas, args.muestras, spec, args.batch)
 
 
 if __name__ == "__main__":

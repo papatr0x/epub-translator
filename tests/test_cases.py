@@ -4,10 +4,10 @@ Cada carpeta de tests/cases/ es un problema que se arregló: el HTML conserva
 la estructura del libro donde apareció (etiquetas, clases, ids, CSS), con el
 texto reescrito (los libros tienen derechos de autor). El runner:
 1. arma con esos archivos un EPUB extraído mínimo (container, OPF, spine);
-2. corre translate_epub.run() de verdad, con un traductor falso que contesta
+2. corre pipeline.run() de verdad, con un traductor falso que contesta
    lo que dice case.json (lo que respondía el modelo cuando apareció el
    problema) y anota qué textos le piden;
-3. arma el EPUB con build_epub.build() y revisa el resultado.
+3. arma el EPUB con build.build() y revisa el resultado.
 
 case.json:
     problem      qué pasaba y cómo se resolvió (texto libre)
@@ -40,8 +40,14 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import build_epub as B  # noqa: E402
-import translate_epub as T  # noqa: E402
+from epub_translate import config, pipeline  # noqa: E402
+from epub_translate.build import build  # noqa: E402
+from epub_translate.config import DEFAULT_MODEL, REVIEW_SYSTEM_PROMPT, select_model  # noqa: E402
+from epub_translate.llm import clean_output  # noqa: E402
+from epub_translate.normalize import book_style  # noqa: E402
+from epub_translate.pdf import pdf_layout  # noqa: E402
+from epub_translate.pipeline import run  # noqa: E402
+from epub_translate.text import output_problem, unwrap_math  # noqa: E402
 
 CASES = Path(__file__).resolve().parent / "cases"
 
@@ -100,7 +106,7 @@ class FakeTranslator:
     asked: list[str] = []
     replies: dict = {}
 
-    def __init__(self, src_lang, tgt_lang, cache):
+    def __init__(self, src_lang, tgt_lang, cache, spec, batch):
         self.cache = cache
         self.generated = 0
 
@@ -109,12 +115,12 @@ class FakeTranslator:
             if system is None:
                 FakeTranslator.asked.append(text)
                 reply = self.replies.get(text, text)
-            elif system == T.REVIEW_SYSTEM_PROMPT:
+            elif system == REVIEW_SYSTEM_PROMPT:
                 reply = self.replies.get(text, text)  # sin cambios
             else:
                 reply = self.replies.get(text, "")  # glosario: sin nombres
-            result = T.unwrap_math(text, T.clean_output(reply)) if reply else ""
-            problem = bool(T.output_problem(text, result)) if reply is not None else True
+            result = unwrap_math(text, clean_output(reply)) if reply else ""
+            problem = bool(output_problem(text, result)) if reply is not None else True
             if save:
                 save(text, result, problem)
                 continue
@@ -138,16 +144,16 @@ def run_case(case_dir: Path) -> tuple[dict, list[str], dict[str, str], str]:
             epub.with_name(f"{epub.stem}.notas.md").write_text(spec["notes"], encoding="utf-8")
         FakeTranslator.asked, FakeTranslator.replies = [], spec.get("replies", {})
         log = io.StringIO()
-        with mock.patch.object(T, "WORK_ROOT", work_root), \
-                mock.patch.object(T, "NOTES_DIR", tmp / "notas"), \
-                mock.patch.object(T, "Translator", FakeTranslator), \
+        model = select_model(DEFAULT_MODEL)
+        with mock.patch.object(config, "WORK_ROOT", work_root), \
+                mock.patch.object(config, "NOTES_DIR", tmp / "notas"), \
+                mock.patch.object(pipeline, "Translator", FakeTranslator), \
                 contextlib.redirect_stdout(log):
-            T.select_model(T.DEFAULT_MODEL)
-            T.book_style.cache_clear()
-            T.run(epub, src, tgt, ask=False)
+            book_style.cache_clear()
+            run(epub, src, tgt, model, ask=False)
             out = tmp / "out.epub"
-            B.build(epub, out, src, tgt)
-            pdf = T.pdf_layout(work_root / case_dir.name / "src") is not None
+            build(epub, out, src, tgt, model.repo)
+            pdf = pdf_layout(work_root / case_dir.name / "src") is not None
         with zipfile.ZipFile(out) as z:
             files = {n.removeprefix("OEBPS/"): z.read(n).decode("utf-8", "replace")
                      for n in z.namelist()}
