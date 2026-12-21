@@ -320,6 +320,23 @@ El detalle de las optimizaciones (por qué es rápido, cómo retoma) está en el
 [`translate_epub.py`](translate_epub.py). Las convenciones de código están en
 [`code-style.md`](code-style.md).
 
+## Tests
+
+No usan el modelo ni instalan nada (solo `unittest`, que viene con Python):
+
+```bash
+.venv/bin/python -m unittest discover tests
+```
+
+- [`tests/test_units.py`](tests/test_units.py): fragmentos HTML con un traductor falso (qué
+  texto recibe el modelo y cómo vuelve al HTML), las validaciones de salida, la caché y las
+  notas. Tarda menos de un segundo.
+- [`tests/test_books.py`](tests/test_books.py): regresión sobre los libros que ya tradujiste
+  en `work/`. Compara con una foto tomada antes: la ida y vuelta sin traducir de cada HTML,
+  cuántos textos se pedirían al modelo y cada archivo del EPUB armado. La primera vez toma la
+  foto; después de un cambio que mejora la salida a propósito, vuelve a tomarla con
+  `UPDATE_SNAPSHOTS=1`. Las fotos quedan en `tests/snapshots/`, fuera de git.
+
 ## Limitaciones
 
 - Es traducción automática: sirve para lectura personal, no tiene calidad editorial. Los

@@ -1,0 +1,300 @@
+"""Tests unitarios: fragmentos HTML y funciones sueltas, sin modelo ni libros.
+
+Correr con:  .venv/bin/python -m unittest discover tests
+Un traductor falso (un diccionario) hace de modelo: lo que importa es qué
+texto se le pide y cómo vuelve la respuesta al HTML.
+"""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from bs4 import BeautifulSoup
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import translate_epub as T  # noqa: E402
+
+
+def render(html: str, translate=lambda t: t, quotes=None):
+    """Traduce un fragmento HTML. Devuelve (HTML, textos pedidos, incompletos)."""
+    soup = BeautifulSoup(html, "html.parser")
+    asked = []
+
+    def lookup(text):
+        asked.append(text)
+        return translate(text)
+
+    incomplete = T.translate_units(soup, T.collect_units(soup), lookup, quotes)
+    return str(soup), asked, incomplete
+
+
+def words(mapping: dict[str, str]):
+    """Traductor falso: reemplaza palabras y frases, deja el marcado intacto."""
+    def translate(text):
+        for src, tgt in mapping.items():
+            text = text.replace(src, tgt)
+        return text
+    return translate
+
+
+class BlockModes(unittest.TestCase):
+    """Qué texto recibe el modelo por cada bloque y cómo vuelve (punto 2 del README)."""
+
+    def test_emphasis_travels_as_markdown(self):
+        out, asked, _ = render("<p>Hello <i>world</i> and <b>more</b>.</p>",
+                               words({"Hello": "Hola", "world": "mundo", "and": "y",
+                                      "more": "más"}))
+        self.assertEqual(asked, ["Hello *world* and **more**."])
+        self.assertEqual(out, "<p>Hola <i>mundo</i> y <b>más</b>.</p>")
+
+    def test_links_travel_as_numbered_markers(self):
+        out, asked, _ = render('<p>See <a href="x.html#n1">the note</a> here.</p>',
+                               words({"See": "Mira", "the note": "la nota", "here": "aquí"}))
+        self.assertEqual(asked, ["See [the note](1) here."])
+        self.assertEqual(out, '<p>Mira <a href="x.html#n1">la nota</a> aquí.</p>')
+
+    def test_footnote_call_keeps_its_id(self):
+        out, asked, _ = render('<p>Text<sup><a href="#f1" id="r1">1</a></sup> end.</p>',
+                               words({"Text": "Texto", "end": "fin"}))
+        self.assertEqual(asked, ["Text[1](1) end."])
+        self.assertEqual(out, '<p>Texto<sup><a href="#f1" id="r1">1</a></sup> fin.</p>')
+
+    def test_digit_superscript_is_a_marker(self):
+        _, asked, _ = render("<p>Price is 2<sup>3</sup> dollars.</p>")
+        self.assertEqual(asked, ["Price is 2[3](1) dollars."])
+
+    def test_letter_scripts_travel_as_tags(self):
+        out, asked, _ = render("<p>Let x<sup>n</sup> be.</p>",
+                               words({"Let": "Sea", "be.": "así."}))
+        self.assertEqual(asked, ["Let x<sup>n</sup> be."])
+        self.assertEqual(out, "<p>Sea x<sup>n</sup> así.</p>")
+
+    def test_line_break_travels_as_marker(self):
+        out, asked, _ = render("<p>Line one<br/>line two</p>",
+                               words({"Line one": "Línea uno", "line two": "línea dos"}))
+        self.assertEqual(asked, ["Line one[↵](1)line two"])
+        self.assertEqual(out, "<p>Línea uno<br/>línea dos</p>")
+
+    def test_empty_anchor_is_kept(self):
+        out, asked, _ = render('<p><span id="page5"></span>Page text here.</p>',
+                               words({"Page text here.": "Texto de la página."}))
+        self.assertEqual(asked, ["Page text here."])
+        self.assertEqual(out, '<p><span id="page5"></span>Texto de la página.</p>')
+
+    def test_loose_text_between_blocks_is_a_unit(self):
+        _, asked, _ = render("<div><p>One</p>loose text<p>Two</p></div>")
+        self.assertEqual(asked, ["One", "loose text", "Two"])
+
+    def test_hidden_inline_is_not_translated(self):
+        out, asked, _ = render("<p>A <span hidden=''>i</span> b</p>", str.upper)
+        self.assertNotIn("i", "".join(asked))
+        self.assertIn('<span hidden="">i</span>', out)
+
+    def test_single_capital_is_not_sent(self):
+        out, asked, incomplete = render("<p>I</p>")
+        self.assertEqual((asked, out, incomplete), ([], "<p>I</p>", 0))
+
+    def test_drop_cap_is_joined_and_dropped(self):
+        out, asked, _ = render('<p><span class="dropcap">W</span>hat a day.</p>',
+                               words({"What a day.": "Qué día."}))
+        self.assertEqual(asked, ["What a day."])
+        self.assertEqual(out, "<p>Qué día.</p>")
+
+    def test_missing_translation_counts_as_incomplete(self):
+        out, _, incomplete = render("<p>Hello</p>", lambda t: None)
+        self.assertEqual((out, incomplete), ("<p>Hello</p>", 1))
+
+
+class Fallbacks(unittest.TestCase):
+    """Lo que pasa cuando el modelo no respeta el marcado."""
+
+    def test_lost_link_falls_back_to_fragments(self):
+        def translate(t):
+            return "Mira la nota aquí." if "[" in t else {
+                "See": "Mira", "the note": "la nota", "here.": "aquí."}.get(t.strip(), t)
+        out, asked, _ = render('<p>See <a href="x.html">the note</a> here.</p>', translate)
+        self.assertEqual(asked, ["See [the note](1) here.", "See", "the note", "here."])
+        self.assertEqual(out, '<p>Mira <a href="x.html">la nota</a> aquí.</p>')
+
+    def test_repeated_script_falls_back_to_fragments(self):
+        def translate(t):
+            return "Sea x<sup>n</sup><sup>n</sup>." if "<" in t else t
+        out, asked, _ = render("<p>Let x<sup>n</sup> be.</p>", translate)
+        self.assertEqual(asked[1:], ["Let x", "be."])
+        self.assertEqual(out.count("<sup>"), 1)
+
+    def test_added_markdown_becomes_tags_never_asterisks(self):
+        out, _, _ = render("<h1>Title</h1>", lambda t: "*Título*")
+        self.assertEqual(out, "<h1><em>Título</em></h1>")
+
+    def test_lost_emphasis_keeps_the_text(self):
+        out, _, _ = render("<p>Hello <i>world</i>.</p>", lambda t: "Hola mundo.")
+        self.assertEqual(out, "<p>Hola mundo.</p>")
+
+
+class OutputProblem(unittest.TestCase):
+    def test_good_translation(self):
+        self.assertIsNone(T.output_problem("Hello world.", "Hola mundo."))
+
+    def test_empty(self):
+        self.assertEqual(T.output_problem("Hello", ""), "salida vacía")
+
+    def test_repetition_loop(self):
+        self.assertEqual(T.output_problem("Go on.", "sigue " * 9), "bucle de repetición")
+
+    def test_explanation_instead_of_translation(self):
+        self.assertEqual(T.output_problem(
+            "th", "Please provide the text you would like me to translate."),
+            "salida demasiado larga")
+
+    def test_latex_not_in_source(self):
+        self.assertEqual(T.output_problem("x mod p", "x \\pmod p"), "fórmulas en LaTeX")
+        self.assertIsNone(T.output_problem("It costs $5.", "Cuesta $5."))
+
+    def test_unwrap_simple_math(self):
+        self.assertEqual(T.unwrap_math("functions f", "funciones $f$"), "funciones f")
+        self.assertEqual(T.unwrap_math("costs $5 or $6", "$5 o $6"), "$5 o $6")
+
+
+class TextHelpers(unittest.TestCase):
+    def test_split_ws(self):
+        self.assertEqual(T.split_ws("  a b \n"), ("  ", "a b", " \n"))
+        self.assertEqual(T.split_ws("   "), ("   ", "", ""))
+
+    def test_drop_extra_links(self):
+        self.assertEqual(T.drop_extra_links("plain", "un [título](n) y [x](3)"),
+                         "un título y x")
+        self.assertEqual(T.drop_extra_links("[a](1)", "[a](1) [a](1)"), "[a](1) a")
+
+    def test_keep_edge_punctuation(self):
+        self.assertEqual(T.keep_edge_punctuation(", such as the family", "como la familia"),
+                         ", como la familia")
+        self.assertEqual(T.keep_edge_punctuation("and then:", "y luego"), "y luego:")
+
+
+class AltAndDescription(unittest.TestCase):
+    def test_describes(self):
+        for text in ("Map 1. The Austrian Republic, 2006", "Карта Австрии", "这是一张地图"):
+            self.assertTrue(T.describes(text), text)
+        for text in ("Figure", "PNG", "cover_small.tif", "Figure 3",
+                     "x = 2n + 7", "sin(α/2) |OD| = |OA| sin(γ + β/2)"):
+            self.assertFalse(T.describes(text), text)
+
+    def test_alt_in_parsed_page(self):
+        soup = BeautifulSoup('<p>Text</p><img alt="Map of the city"/><img alt="PNG"/>',
+                             "html.parser")
+        for tag in soup.find_all(alt=True):
+            T.translate_alt(tag, lambda t: "*Mapa* de la ciudad")
+        self.assertEqual([t["alt"] for t in soup.find_all("img")],
+                         ["Mapa de la ciudad", "PNG"])
+
+    def test_alts_raw_keeps_the_rest_byte_for_byte(self):
+        raw = '<svg viewBox="0 0 1 1"/>\r\n<img alt="Map of the river &amp; city"/>\r\n'
+        out = T.translate_alts_raw(raw, lambda t: 'Mapa "del" río & ciudad')
+        self.assertEqual(out, '<svg viewBox="0 0 1 1"/>\r\n'
+                              '<img alt="Mapa &quot;del&quot; río &amp; ciudad"/>\r\n')
+
+    def test_fragment(self):
+        self.assertEqual(T.translate_fragment("<P><B>Bold</B> text</P>", str.upper),
+                         "<p><b>BOLD</b> TEXT</p>")
+        self.assertIsNone(T.translate_fragment("<p>One</p><p>Two</p>",
+                                               lambda t: None if t == "Two" else t))
+
+
+class Cache(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "cache.jsonl"
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def open(self, **kw):
+        return T.TranslationCache(self.path, "en", "es", **kw)
+
+    def test_last_entry_wins_and_flags_follow_it(self):
+        c = self.open()
+        c.put("Hello", "Hello", failed=True)
+        c.put("Hello", "Hola", checked=True)
+        c.close()
+        c = self.open(read_only=True)
+        self.assertEqual(c.get("Hello"), "Hola")
+        self.assertFalse(c.is_failed("Hello"))
+        self.assertTrue(c.is_checked("Hello"))
+
+    def test_truncated_line_is_ignored_and_closed(self):
+        c = self.open()
+        c.put("a", "b")
+        c.close()
+        with self.path.open("a", encoding="utf-8") as f:
+            f.write('{"k": "trunc')
+        c = self.open()
+        c.put("c", "d")
+        c.close()
+        lines = self.path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(json.loads(lines[-1])["t"], "d")
+        self.assertEqual(self.open(read_only=True).get("a"), "b")
+
+    def test_notes_are_part_of_the_key(self):
+        note = T.Note(T.re.compile("Vienna", T.re.IGNORECASE), "Write Viena.", "x:1")
+        plain = self.open()
+        plain.put("Vienna is big.", "Vienna es grande.")
+        plain.put("Rome is big.", "Roma es grande.")
+        plain.close()
+        noted = self.open(read_only=True, notes=[note])
+        self.assertIsNone(noted.get("Vienna is big."))  # la nota pide retraducir
+        self.assertEqual(noted.get("Rome is big."), "Roma es grande.")  # no aplica
+
+    def test_model_is_part_of_the_key(self):
+        c = self.open()
+        c.put("Hello", "Hola")
+        c.close()
+        old = T.MODEL_NAME
+        try:
+            T.MODEL_NAME = "other/model"
+            self.assertIsNone(self.open(read_only=True).get("Hello"))
+        finally:
+            T.MODEL_NAME = old
+
+
+class Notes(unittest.TestCase):
+    def test_parse_and_select(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "n.md"
+            p.write_text("Intro ignored\n## \\bknips\n<!-- stats\nmore -->\nUse «chasquear».\n"
+                         "## Vienna\nWrite Viena.\n", encoding="utf-8")
+            notes = T.parse_notes(p)
+        self.assertEqual([(n.text, n.origin) for n in notes],
+                         [("Use «chasquear».", "n.md:2"), ("Write Viena.", "n.md:6")])
+        block = T.notes_block(notes, "In VIENNA", "es")
+        self.assertIn("- Write Viena.", block)
+        self.assertNotIn("chasquear", block)
+        self.assertEqual(T.notes_block(notes, "Nothing here", "es"), "")
+
+    def test_enforce_names(self):
+        names = T.glossary_names([T.Note(T.re.compile(r"\bFerdinand\b"),
+                                         "Escribe «Ferdinand» siempre como «Fernando».", "x")])
+        self.assertEqual(T.enforce_names("Ferdinand won.", "Ferdinand ganó.", names),
+                         "Fernando ganó.")
+        self.assertEqual(T.enforce_names("Ferdinand Raimund wrote.",
+                                         "Ferdinand Raimund escribió.", names),
+                         "Ferdinand Raimund escribió.")
+        self.assertEqual(T.enforce_names("He won.", "Ferdinand ganó.", names),
+                         "Ferdinand ganó.")
+
+
+class GenderReview(unittest.TestCase):
+    def test_suspect(self):
+        self.assertTrue(T.gender_suspect("el agitación"))
+        self.assertTrue(T.gender_suspect("la vestíbulo"))
+        self.assertFalse(T.gender_suspect("la mano y el pie"))
+
+    def test_agreement_only(self):
+        self.assertTrue(T.agreement_only("la vestíbulo oscuro", "el vestíbulo oscuro"))
+        self.assertFalse(T.agreement_only("la vestíbulo oscuro", "el pasillo oscuro"))
+
+
+if __name__ == "__main__":
+    unittest.main()

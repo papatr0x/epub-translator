@@ -15,3 +15,6 @@ notas/
 .idea/
 CONTEXTO.md
 fix_epub.py
+
+# Fotos de los tests de regresión (salen de los libros)
+tests/snapshots/
