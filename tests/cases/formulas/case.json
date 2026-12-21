@@ -1,0 +1,41 @@
+{
+ "problem": "En un libro de matemáticas: los <sup>/<sub> con letras van dentro del texto como <sub>n</sub> (por fragmentos salía «recuerda eso f posee»); si el modelo repite uno, el párrafo va por fragmentos, y ahí una variable suelta («i») no se manda: el subíndice i salía «yo». Un $f$ que agrega el modelo se quita, y una salida con LaTeX («\\pmod») se rechaza: queda el original.",
+ "replies": {
+  "The": "Los",
+  "is not zero.": "no es cero.",
+  "i": "yo",
+  "We call this number the *degree* of the functions above.": "Llamamos a este número el *grado* de las funciones $f$ anteriores.",
+  "Then the remainder is a square mod p for every odd prime.": "Entonces el resto es un cuadrado \\pmod p para todo primo impar.",
+  "Let *f*(*x*) = *x*<sup>n</sup> + *c*, where the top term matters most.": "Sea *f*(*x*) = *x*<sup>n</sup> + *c*, donde el término mayor es el que más pesa.",
+  "The *a*<sub>i</sub>s are constants for each *i* in turn, and *a*<sub>n</sub> is not zero.": "Los *a*<sub>i</sub><sub>i</sub> son constantes para cada *i*, y *a*<sub>n</sub> no es cero.",
+  "s are constants for each": "son constantes para cada",
+  "in turn, and": "por turno, y"
+ },
+ "asked_some": [
+  "Let *f*(*x*) = *x*<sup>n</sup> + *c*, where the top term matters most.",
+  "s are constants for each"
+ ],
+ "not_asked": [
+  "i",
+  "a",
+  "n",
+  "Let",
+  "where the top term matters most."
+ ],
+ "expect": {
+  "text/s05.xhtml": {
+   "contains": [
+    "Sea <em class=\"ic\">f</em>(<em class=\"ic\">x</em>) = <em class=\"ic\">x</em><sup>n</sup> + <em class=\"ic\">c</em>, donde el término mayor",
+    "<sub>i</sub>son constantes para cada <em class=\"ic\">i</em> por turno, y",
+    "de las funciones f anteriores.",
+    "Then the remainder is a square mod p for every odd prime."
+   ],
+   "absent": [
+    "<sub>yo",
+    ">yo<",
+    "$",
+    "pmod"
+   ]
+  }
+ }
+}

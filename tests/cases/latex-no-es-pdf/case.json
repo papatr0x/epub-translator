@@ -1,0 +1,12 @@
+{
+ "problem": "Un libro hecho con LaTeX corta oraciones a propósito, en fórmulas aparte («the bound» → <p class=\"eq\">f is continuous…</p> → «and therefore…»): se tomaba por un libro desde PDF y se unían 14+ fórmulas con la prosa. Solo cuenta un corte entre párrafos de la misma clase.",
+ "pdf": false,
+ "expect": {
+  "text/s03.xhtml": {
+   "contains": [
+    "<p class=\"eq\"><em>f</em> is continuous on the interval [0, 3]</p>",
+    "<p class=\"noindent\">and therefore the estimate holds"
+   ]
+  }
+ }
+}

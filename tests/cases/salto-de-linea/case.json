@@ -1,0 +1,20 @@
+{
+ "problem": "Un <br> viaja como [↵](1). A veces el modelo ponía ahí la palabra que sigue («pero [dispersos](1)») en vez del ↵: esa palabra no se pierde y el salto de línea vuelve a su lugar.",
+ "replies": {
+  "The wind was cold[↵](1)but the seeds were scattered": "El viento era frío [pero](1) las semillas estaban dispersas"
+ },
+ "asked": [
+  "The wind was cold[↵](1)but the seeds were scattered",
+  "Test Book"
+ ],
+ "expect": {
+  "poem.xhtml": {
+   "contains": [
+    "El viento era frío <br/>pero las semillas estaban dispersas"
+   ],
+   "absent": [
+    "↵"
+   ]
+  }
+ }
+}

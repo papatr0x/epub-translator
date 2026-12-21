@@ -295,9 +295,9 @@ Notas:
    se traduce junto con su palabra, y la traducción va sin esa decoración, que se veía mal
    en los lectores. Una mayúscula sola (las letras del índice) no se manda al modelo, y un
    fragmento corto sin traducción posible (las letras subrayadas de un acróstico: «th», «aw»)
-   queda igual en vez de contarse como error. En un párrafo por fragmentos, las letras marcadas
-   dentro de una palabra (`station<u>ER</u>y`) quedan como en el original, y una palabra
-   compuesta partida por una cursiva se traduce entera. Estas reglas dependen del alfabeto,
+   queda igual en vez de contarse como error. Las letras marcadas dentro de una palabra
+   (`station<u>ER</u>y`) quedan como en el original (ese párrafo se traduce por fragmentos), y
+   en un párrafo por fragmentos una palabra compuesta partida por una cursiva se traduce entera. Estas reglas dependen del alfabeto,
    no del idioma.
 3. **Validación:** si una salida entra en bucle, se corta o es una "explicación" en vez de una
    traducción, se reintenta con penalización de repetición y el doble de margen. Si vuelve a
@@ -328,6 +328,14 @@ No usan el modelo ni instalan nada (solo `unittest`, que viene con Python):
 .venv/bin/python -m unittest discover tests
 ```
 
+- [`tests/cases/`](tests/cases): un extracto por cada problema resuelto (capitales, links,
+  fórmulas, libros desde PDF, comillas, nombres…). Cada carpeta conserva la estructura del
+  libro donde apareció el problema (etiquetas, clases, CSS) con el texto reescrito, y un
+  `case.json` que dice qué pasaba, qué respondía el modelo y qué se espera. El runner
+  ([`tests/test_cases.py`](tests/test_cases.py)) arma un EPUB mínimo, corre la traducción
+  con un modelo falso que contesta eso y arma el libro. Al arreglar un problema nuevo, se
+  agrega su carpeta; para ver qué se le pide al modelo y cómo queda:
+  `.venv/bin/python tests/test_cases.py <caso>`.
 - [`tests/test_units.py`](tests/test_units.py): fragmentos HTML con un traductor falso (qué
   texto recibe el modelo y cómo vuelve al HTML), las validaciones de salida, la caché y las
   notas. Tarda menos de un segundo.

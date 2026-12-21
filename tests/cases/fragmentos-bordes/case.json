@@ -1,0 +1,27 @@
+{
+ "problem": "Por fragmentos (aquí porque el modelo perdió el link), el modelo quitaba la puntuación del borde («, such as» → «como»: la palabra anterior quedaba pegada, «consejocomo») y marcaba los cortes con «...» («...que tenían»). keep_edge_punctuation repone la coma y drop_cut_marks quita los puntos suspensivos.",
+ "replies": {
+  "The ministers met the [council](1), such as the elders, and *some* who held the keys.": "Los ministros se reunieron con el consejo, como los ancianos, y algunos que tenían las llaves.",
+  "The ministers met the": "Los ministros se reunieron con el...",
+  "council": "consejo",
+  ", such as the elders, and": "como los ancianos, y",
+  "some": "algunos",
+  "who held the keys.": "...que tenían las llaves."
+ },
+ "expect": {
+  "chapter01.xhtml": {
+   "contains": [
+    "Los ministros se reunieron con el <a href=\"chapter01.xhtml\">consejo</a>, como los ancianos, y <i>algunos</i> que tenían las llaves."
+   ],
+   "absent": [
+    "...",
+    "consejo</a>como"
+   ]
+  }
+ },
+ "asked_some": [
+  "The ministers met the",
+  ", such as the elders, and",
+  "who held the keys."
+ ]
+}

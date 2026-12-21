@@ -1,0 +1,20 @@
+{
+ "problem": "Cursiva hecha con una clase (<span class=\"italic\">): no viajaba como *x* y el formato se perdía si cambiaba el texto (87 de 279 en un libro). La normalización la pasa a <i class=\"italic\">, que se ve igual y viaja como Markdown.",
+ "replies": {
+  "Keeper of the Lighthouse": "El guardián del faro",
+  "The keeper read *The Tides of Winter* twice before the storm reached the coast.": "El guardián leyó *Las mareas del invierno* dos veces antes de que la tormenta llegara a la costa."
+ },
+ "asked": [
+  "Keeper of the Lighthouse",
+  "The keeper read *The Tides of Winter* twice before the storm reached the coast.",
+  "Test Book"
+ ],
+ "expect": {
+  "chapter01.xhtml": {
+   "contains": [
+    "<i class=\"italic\">El guardián del faro</i>",
+    "El guardián leyó <i class=\"italic\">Las mareas del invierno</i> dos veces"
+   ]
+  }
+ }
+}

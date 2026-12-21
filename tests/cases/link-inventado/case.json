@@ -1,0 +1,17 @@
+{
+ "problem": "En un párrafo sin links el modelo a veces inventaba un marcador [x](n), inducido por la instrucción del prompt, a veces con una «n» literal. drop_extra_links lo deja como texto.",
+ "replies": {
+  "The orchard gave its first apples in the third year.": "El [huerto](n) dio sus primeras [manzanas](1) al tercer año."
+ },
+ "expect": {
+  "chapter01.xhtml": {
+   "contains": [
+    "El huerto dio sus primeras manzanas al tercer año."
+   ],
+   "absent": [
+    "[",
+    "<a "
+   ]
+  }
+ }
+}

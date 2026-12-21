@@ -1,0 +1,32 @@
+{
+ "problem": "Una palabra compuesta partida por una cursiva (Häuser<em>schlucht</em>) en un párrafo por fragmentos: cada mitad iba sola al modelo. Ahora el trozo pierde la cursiva y la palabra se traduce entera. El párrafo va por fragmentos porque el modelo perdió el link.",
+ "src": "de",
+ "spine": [
+  "chapter60.html",
+  "chapter61.html"
+ ],
+ "replies": {
+  "Wer durch die Altstadt läuft, blickt [jedesmal](1) in eine Häuserschlucht voller Licht.": "Quien recorre el casco antiguo mira cada vez un cañón de casas lleno de luz.",
+  "Wer durch die Altstadt läuft, blickt": "Quien recorre el casco antiguo mira",
+  "jedesmal": "cada vez",
+  "in eine Häuserschlucht voller Licht.": "un cañón de casas lleno de luz.",
+  "Ende.": "Fin."
+ },
+ "asked_some": [
+  "in eine Häuserschlucht voller Licht."
+ ],
+ "not_asked": [
+  "schlucht",
+  "in eine Häuser"
+ ],
+ "expect": {
+  "chapter60.html": {
+   "contains": [
+    "<a href=\"chapter61.html\">cada vez</a> un cañón de casas lleno de luz."
+   ],
+   "absent": [
+    "schlucht"
+   ]
+  }
+ }
+}

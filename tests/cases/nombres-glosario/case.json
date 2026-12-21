@@ -1,0 +1,22 @@
+{
+ "problem": "El modelo a veces deja un nombre en su forma original pese a la nota del glosario (sobre todo al comienzo del párrafo). Al armar el libro, enforce_names lo reemplaza, pero no dentro de un nombre más largo (Ferdinand Raimund, Good Morning America) ni donde la forma destino ya contiene la original (Washington, D.C.).",
+ "notes": "## \\bFerdinand\\b(?!(?-i:\\s+[A-Z]))\nEscribe «Ferdinand» siempre como «Fernando».\n\n## \\bAmerica\\b\nEscribe «America» siempre como «América».\n\n## \\bWashington\\b\nEscribe «Washington» siempre como «Washington, D.C.».\n",
+ "replies": {
+  "Ferdinand ruled the river towns.": "Ferdinand gobernó los pueblos del río.",
+  "Ferdinand Raimund wrote plays.": "Ferdinand Raimund escribió obras de teatro.",
+  "They watched Good Morning America in Washington.": "Vieron Good Morning America en Washington, D.C."
+ },
+ "expect": {
+  "chapter01.xhtml": {
+   "contains": [
+    "Fernando gobernó los pueblos del río.",
+    "Ferdinand Raimund escribió obras de teatro.",
+    "Vieron Good Morning America en Washington, D.C.</p>"
+   ],
+   "absent": [
+    "América",
+    "D.C., D.C."
+   ]
+  }
+ }
+}

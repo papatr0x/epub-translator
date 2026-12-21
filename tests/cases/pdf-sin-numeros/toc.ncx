@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+<head><meta name="dtb:uid" content="test"/></head>
+<docTitle><text>The Quiet Garden</text></docTitle>
+<navMap>
+<navPoint id="n1" playOrder="1"><navLabel><text>Title Page</text></navLabel><content src="index_split_000.html#p2"/></navPoint>
+<navPoint id="n2" playOrder="2"><navLabel><text>Contents</text></navLabel><content src="index_split_000.html#p5"/></navPoint>
+<navPoint id="c1" playOrder="3"><navLabel><text>Chapter 1</text></navLabel><content src="index_split_001.html#c1"/></navPoint>
+<navPoint id="c2" playOrder="4"><navLabel><text>Chapter 2</text></navLabel><content src="index_split_001.html#c2"/></navPoint>
+<navPoint id="c3" playOrder="5"><navLabel><text>Chapter 3</text></navLabel><content src="index_split_001.html#c3"/></navPoint>
+<navPoint id="c4" playOrder="6"><navLabel><text>Chapter 4</text></navLabel><content src="index_split_001.html#c4"/></navPoint>
+<navPoint id="c5" playOrder="7"><navLabel><text>Chapter 5</text></navLabel><content src="index_split_001.html#c5"/></navPoint>
+<navPoint id="c6" playOrder="8"><navLabel><text>Chapter 6</text></navLabel><content src="index_split_001.html#c6"/></navPoint>
+</navMap>
+</ncx>

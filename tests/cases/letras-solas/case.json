@@ -1,0 +1,22 @@
+{
+ "problem": "Una mayúscula sola (las letras de un índice) no se manda al modelo: no puede traducirla y respondía con una explicación. Una marca de nota (<sup>a</sup>Department) no es una letra capital. La marca va como <sup>a</sup> dentro del texto.",
+ "replies": {
+  "apples, 12": "manzanas, 12",
+  "bees, 30": "abejas, 30",
+  "<sup>a</sup>Department of Botany, River College.": "<sup>a</sup>Departamento de Botánica, River College."
+ },
+ "not_asked": [
+  "A",
+  "B",
+  "Department of Botany, River College."
+ ],
+ "expect": {
+  "index.xhtml": {
+   "contains": [
+    "<p class=\"idx-letter\">A</p>",
+    "manzanas, 12",
+    "<sup>a</sup>Departamento de Botánica"
+   ]
+  }
+ }
+}

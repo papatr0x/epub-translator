@@ -1,0 +1,24 @@
+{
+ "problem": "Un EPUB convertido desde un PDF arrastra la página impresa: el párrafo se corta, y entre las dos partes quedan el número de página y la cabecera («…and show oth-24» / «THE QUIET GARDEN HANDBOOK» / «ers depending on…»). Cada trozo se traducía solo. Ahora se quitan número y cabecera y se une el párrafo, sin el guion.",
+ "pdf": true,
+ "asked_some": [
+  "The gardener in season 30 learned to water some beds early and show others depending on the weather, the soil and the hour of the day number 30."
+ ],
+ "not_asked": [
+  "THE QUIET GARDEN HANDBOOK",
+  "30",
+  "ers depending on the weather, the soil and the hour of the day number 30."
+ ],
+ "expect": {
+  "index_split_001.html": {
+   "contains": [
+    "and show others depending on the weather, the soil and the hour of the day number 30.</p>"
+   ],
+   "absent": [
+    "oth-",
+    "<p class=\"calibre1\">30</p>",
+    "HANDBOOK"
+   ]
+  }
+ }
+}

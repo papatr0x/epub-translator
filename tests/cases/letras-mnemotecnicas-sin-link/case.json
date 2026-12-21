@@ -1,0 +1,34 @@
+{
+ "problem": "Letras marcadas de una mnemotecnia en un párrafo sin links (bu<span class=\"underline\">tt</span>on, <span class=\"underline\">M</span>y): el párrafo iba entero, el subrayado no viaja como Markdown y se perdía (146 en un libro). Ahora esos párrafos van por fragmentos, como los que tienen links. Las siglas en versalitas (West<span class=\"versal\">LB</span>, <span class=\"versal\">LKW</span>s) y las versalitas de un título (R<small>OBIN</small>) no son mnemotecnias: siguen enteros. Las palabras con letras marcadas quedan como en el original: traducidas, las letras ya no corresponden.",
+ "replies": {
+  "A button counts once": "Un botón cuenta una vez",
+  "= 912), and a": "= 912), y un",
+  "is a": "es una",
+  "The planets: “": "Los planetas: «",
+  "The trucks of the WestLB blocked the LKWs on the avenue.": "Los camiones del WestLB bloquearon los LKW en la avenida.",
+  "ALSO BY ROBIN VALE": "DEL MISMO AUTOR, ROBIN VALE"
+ },
+ "asked_some": [
+  "The trucks of the WestLB blocked the LKWs on the avenue.",
+  "ALSO BY ROBIN VALE",
+  "A button counts once",
+  "is a"
+ ],
+ "not_asked": [
+  "tt",
+  "button",
+  "A button counts once (button = 912), and a principle is a rule.",
+  "M",
+  "LB"
+ ],
+ "expect": {
+  "part0010.html": {
+   "contains": [
+    "Un botón cuenta una vez (bu<span class=\"underline\">tt</span>on = 912), y un princip<span class=\"underline\">le</span> es una ru<span class=\"underline\">le</span>.",
+    "Los planetas: «<span class=\"underline\">M</span>y <span class=\"underline\">V</span>ery",
+    "Los camiones del WestLB bloquearon los <span class=\"versal\">LKW</span> en la avenida.",
+    "<p class=\"center\">DEL MISMO AUTOR, ROBIN VALE</p>"
+   ]
+  }
+ }
+}

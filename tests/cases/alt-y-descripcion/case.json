@@ -1,0 +1,39 @@
+{
+ "problem": "El texto alternativo de las imágenes y la descripción del libro (<dc:description>, HTML escapado) quedaban en el original. Las portadas sin texto se copian sin re-serializar (por los SVG): ahí solo cambia el atributo, con los mismos saltos de línea. No se mandan nombres de archivo, palabras genéricas ni fórmulas.",
+ "spine": [
+  "cover.xhtml",
+  "chapter01.xhtml"
+ ],
+ "description": "<p><b>A guide to the coast.</b></p><p>Walk the cliffs.</p>",
+ "replies": {
+  "The book cover shows a lighthouse on a cliff at dusk": "La portada muestra un faro sobre un acantilado al atardecer",
+  "Map 1. The northern coast, 1900": "Mapa 1. La costa norte, 1900",
+  "A guide to the coast.": "Una guía de la costa.",
+  "Walk the cliffs.": "Camina por los acantilados.",
+  "Text.": "Texto."
+ },
+ "not_asked": [
+  "Figure",
+  "x = 2n + 7"
+ ],
+ "expect": {
+  "cover.xhtml": {
+   "contains": [
+    "<img alt=\"La portada muestra un faro sobre un acantilado al atardecer\" src=\"cover.jpg\"/>\r\n"
+   ]
+  },
+  "chapter01.xhtml": {
+   "contains": [
+    "alt=\"Mapa 1. La costa norte, 1900\"",
+    "alt=\"Figure\"",
+    "alt=\"x = 2n + 7\""
+   ]
+  },
+  "content.opf": {
+   "contains": [
+    "&lt;b&gt;Una guía de la costa.&lt;/b&gt;",
+    "Camina por los acantilados."
+   ]
+  }
+ }
+}

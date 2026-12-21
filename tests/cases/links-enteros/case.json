@@ -1,0 +1,31 @@
+{
+ "problem": "Un párrafo con links se traducía por fragmentos (y cortaba también en cada cursiva): el modelo recibía trozos de oración y marcaba los cortes con «...». En un libro con referencias internas era el 62% de los párrafos. Ahora el párrafo va entero, con cada link como [texto](n).",
+ "spine": [
+  "intro.xhtml",
+  "chapter01.xhtml"
+ ],
+ "replies": {
+  "In [chapter 1](1), we start with the soil: a living layer that feeds every root. See also [note 1](2).": "En el [capítulo 1](1) empezamos por el suelo: una capa viva que alimenta cada raíz. Ver también la [nota 1](2).",
+  "Soil is alive.": "El suelo está vivo."
+ },
+ "asked_some": [
+  "In [chapter 1](1), we start with the soil: a living layer that feeds every root. See also [note 1](2)."
+ ],
+ "not_asked": [
+  "In",
+  "chapter 1",
+  ", we start with the soil: a living layer that feeds every root. See also"
+ ],
+ "expect": {
+  "intro.xhtml": {
+   "contains": [
+    "En el <a href=\"chapter01.xhtml\">capítulo 1</a> empezamos por el suelo",
+    "la <a href=\"chapter01.xhtml#note1\">nota 1</a>."
+   ],
+   "absent": [
+    "](",
+    "..."
+   ]
+  }
+ }
+}

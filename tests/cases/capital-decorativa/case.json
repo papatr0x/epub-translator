@@ -1,0 +1,34 @@
+{
+ "problem": "Una letra capital (<span class=\"dp\">W</span>hat) partía la primera palabra: por fragmentos (aquí, el párrafo con un link que el modelo pierde) recibía «W» y «hen the», y en modo texto la capital se perdía o caía en otra letra; con la «W» suelta el modelo, explicaba en vez de traducir, y el libro quedaba «W¿Qué es un río…?». Ahora se traduce la palabra entera y la traducción va sin la capital. Si no hay traducción, el párrafo queda idéntico al original, con su capital. Si el modelo no logra traducirlo, el párrafo queda en el original, sin perder la letra.",
+ "replies": {
+  "ONE": "UNO",
+  "What is a river, if not a road that moves? The miller asked it every spring.": "¿Qué es un río, sino un camino que se mueve? El molinero lo preguntaba cada primavera.",
+  "After the flood the valley was quiet for a long season.": null,
+  "When the [mill](1) stopped, the village went silent.": "Cuando el molino se detuvo, el pueblo quedó en silencio.",
+  "When the": "Cuando el",
+  "mill": "molino",
+  "stopped, the village went silent.": "se detuvo, el pueblo quedó en silencio."
+ },
+ "asked_some": [
+  "What is a river, if not a road that moves? The miller asked it every spring.",
+  "When the"
+ ],
+ "not_asked": [
+  "W",
+  "hat is a river, if not a road that moves? The miller asked it every spring.",
+  "hen the"
+ ],
+ "expect": {
+  "chapter01.xhtml": {
+   "contains": [
+    "<p class=\"noindent\">¿Qué es un río, sino un camino que se mueve? El molinero lo preguntaba cada primavera.</p>",
+    "<p class=\"noindent\">After the flood the valley was quiet for a long season.</p>",
+    "<p class=\"noindent\">Cuando el <a href=\"chapter01.xhtml\">molino</a> se detuvo, el pueblo quedó en silencio.</p>"
+   ],
+   "absent": [
+    "W¿",
+    "<span class=\"dp\">W</span>"
+   ]
+  }
+ }
+}

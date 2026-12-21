@@ -1,0 +1,21 @@
+{
+ "problem": "El modelo a veces usa el género del original («la vestíbulo» por die Halle). Una segunda pasada pide corregir solo la concordancia de los párrafos sospechosos, y se acepta solo si cambió artículos o terminaciones: si reescribió otra cosa, queda la traducción.",
+ "src": "de",
+ "replies": {
+  "Die Halle war leer.": "La vestíbulo estaba vacía.",
+  "La vestíbulo estaba vacía.": "El vestíbulo estaba vacío.",
+  "Der Aufruhr wuchs.": "El agitación creció.",
+  "El agitación creció.": "El tumulto se hizo más grande."
+ },
+ "expect": {
+  "chapter01.html": {
+   "contains": [
+    "El vestíbulo estaba vacío.",
+    "El agitación creció."
+   ],
+   "absent": [
+    "tumulto"
+   ]
+  }
+ }
+}

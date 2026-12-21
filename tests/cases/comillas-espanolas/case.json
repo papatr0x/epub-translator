@@ -1,0 +1,19 @@
+{
+ "problem": "En alemán »así« abre con el signo que en español cierra, y el modelo mezclaba estilos («»Quiero ir», dijo ella«). Al armar en español, spanish_quotes decide por la posición: pegada a la palabra siguiente abre, pegada a la anterior cierra.",
+ "src": "de",
+ "replies": {
+  "»Ich will gehen«, sagte sie.": "»«Quiero ir», dijo ella«.",
+  "Er nannte es »Heimat«.": "Lo llamó »hogar«."
+ },
+ "expect": {
+  "chapter01.html": {
+   "contains": [
+    "Lo llamó «hogar».</p>"
+   ],
+   "absent": [
+    "»hogar«",
+    "»«"
+   ]
+  }
+ }
+}

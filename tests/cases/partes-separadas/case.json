@@ -1,0 +1,23 @@
+{
+ "problem": "Título y subtítulo en dos <span> seguidos, y líneas del índice «Capítulo N ⎵ título» con un <span> vacío de separador: traducidos como un solo texto, el modelo los unía en una frase y el separador caía en cualquier parte («El destructor ⎵ de la vergüenza»). Ahora cada parte se traduce aparte (separate_parts). El número de página oculto (<span hidden>i</span>) no se traduce: salía «yo».",
+ "spine": ["titlepage.xhtml", "contents.xhtml"],
+ "replies": {
+  "Garden Quietly with Old Friends": "Cultiva tranquilo con viejos amigos",
+  "Patient Methods to Grow Better Soil Using Compost Science & Botany": "Métodos pacientes para un suelo mejor con la ciencia del compost y la botánica",
+  "Chapter 1": "Capítulo 1", "Chapter 2": "Capítulo 2",
+  "Seed-Saver": "Guardasemillas", "Root Networks": "Redes de raíces",
+  "Contents": "Contenido", "Foreword": "Prólogo"
+ },
+ "asked_some": ["Garden Quietly with Old Friends", "Chapter 1", "Seed-Saver"],
+ "not_asked": ["i", "v", "Chapter 1Seed-Saver",
+  "Garden Quietly with Old Friends Patient Methods to Grow Better Soil Using Compost Science & Botany"],
+ "expect": {
+  "titlepage.xhtml": {"contains": [
+   "<span class=\"gray\">Cultiva tranquilo con viejos amigos</span> <span class=\"subtitle\"",
+   ">Métodos pacientes para un suelo mejor con la ciencia del compost y la botánica</span>",
+   "<span hidden=\"hidden\" id=\"pgi\">i</span>"]},
+  "contents.xhtml": {"contains": [
+   "<span class=\"tsp1\">Capítulo 1</span><span class=\"tsp2a\"/>Guardasemillas</a>",
+   "<span hidden=\"hidden\" id=\"pgv\">v</span>"]}
+ }
+}

@@ -1,0 +1,24 @@
+{
+ "problem": "Letras marcadas dentro de una palabra (station<span class=\"underline\">ER</span>y) en un párrafo por fragmentos (aquí, por el link): cada trozo se traducía aparte y salía «estaciónERy» o «d¡Ay!n». Ahora el trozo corto marcado y las partes de palabra pegadas a él quedan como en el original.",
+ "replies": {},
+ "not_asked": [
+  "ER",
+  "station",
+  "y goes with a lett",
+  "stationERy",
+  "gram"
+ ],
+ "expect": {
+  "part0013.html": {
+   "contains": [
+    "station<span class=\"underline\">ER</span>y",
+    "lett<span class=\"underline\">ER</span>",
+    "gram<span class=\"underline\">mar</span>"
+   ]
+  }
+ },
+ "asked_some": [
+  "goes with a",
+  "mar"
+ ]
+}

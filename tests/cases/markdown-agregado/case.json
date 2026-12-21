@@ -1,0 +1,18 @@
+{
+ "problem": "El modelo a veces agrega Markdown por su cuenta (pone un título en cursiva) o quita una cursiva. Nunca llegan asteriscos al libro: lo agregado pasa a etiquetas, y una cursiva perdida se recupera si su texto quedó igual (un título de obra).",
+ "replies": {
+  "The Long Winter": "*El largo invierno*",
+  "She finally read *Der Prozess* on the train.": "Por fin leyó Der Prozess en el tren."
+ },
+ "expect": {
+  "chapter01.xhtml": {
+   "contains": [
+    "<h2><em>El largo invierno</em></h2>",
+    "Por fin leyó <i>Der Prozess</i> en el tren."
+   ],
+   "absent": [
+    "*"
+   ]
+  }
+ }
+}

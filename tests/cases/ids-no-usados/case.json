@@ -1,0 +1,26 @@
+{
+ "problem": "Un id en línea que nada usa (ni links ni CSS) obligaba a traducir su párrafo por fragmentos; la normalización lo quita, y también el <a> vacío que queda sin nada. Pero un id nombrado por aria-labelledby sí se usa: quitarlo dejaba la referencia rota (190 en un libro).",
+ "replies": {
+  "The farmer planted *three* rows.": "El granjero plantó *tres* hileras.",
+  "Rain came.": "Llegó la lluvia."
+ },
+ "asked_some": [
+  "The farmer planted *three* rows."
+ ],
+ "not_asked": [
+  "The farmer",
+  "planted"
+ ],
+ "expect": {
+  "chapter01.xhtml": {
+   "contains": [
+    "<p id=\"p12\">El granjero plantó <i>tres</i> hileras.</p>",
+    "aria-labelledby=\"pg1\"",
+    "id=\"pg1\""
+   ],
+   "absent": [
+    "x7"
+   ]
+  }
+ }
+}

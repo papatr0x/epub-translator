@@ -1,0 +1,22 @@
+{
+ "problem": "Al saltear los elementos ocultos (los números de página <span hidden>i</span> salían «yo»), no hay que saltear las listas ocultas del nav.xhtml: no se ven en la página, pero el lector las muestra en su índice.",
+ "replies": {
+  "Chapter 1: Seed Keeper": "Capítulo 1: Guardián de semillas",
+  "Seeds 101": "Semillas básicas",
+  "Contents": "Contenido",
+  "Every seed waits.": "Cada semilla espera.",
+  "Page List": "Lista de páginas"
+ },
+ "asked_some": [
+  "Seeds 101",
+  "Chapter 1: Seed Keeper"
+ ],
+ "expect": {
+  "nav.xhtml": {
+   "contains": [
+    "<a href=\"chapter01.xhtml#sec1_1\">Semillas básicas</a>",
+    "Capítulo 1: Guardián de semillas"
+   ]
+  }
+ }
+}

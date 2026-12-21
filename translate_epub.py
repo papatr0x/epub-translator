@@ -228,6 +228,13 @@ Otras decisiones:
     junto con las partes de palabra pegadas a él; traducidas aparte daban
     «estaciónERy» y «d¡Ay!n». Un trozo más largo («Straßen<em>schlucht</em>»)
     pierde el formato y la palabra se traduce entera. Los links no se tocan.
+    Un párrafo con esas letras marcadas va por fragmentos aunque no tenga
+    links (mnemonic_mark): entero, el subrayado no viaja como Markdown y se
+    perdía (146 en un libro de mnemotecnia). No cuentan la cursiva y la
+    negrita (viajan como *x*; en fórmulas, <em>x</em><sup>n</sup>) ni las
+    siglas o versalitas («West<span class="versal">LB</span>»,
+    «J<small>OHN</small>»): varias mayúsculas cuentan solo al final de una
+    palabra que empieza en minúscula («lett<u>ER</u>»).
     Todas estas reglas dependen del alfabeto (mayúsculas, espacios, signos),
     no del idioma: valen para cualquier idioma origen y destino.
 
@@ -254,7 +261,9 @@ Otras decisiones:
     Lo que importa conservar es cómo se ve el libro, no su HTML. Antes de
     buscar las unidades, cada capítulo se simplifica:
     - ids que ningún link ni el CSS usa (y <a> vacíos que quedan sin nada):
-      cada uno obligaba a traducir su párrafo por fragmentos;
+      cada uno obligaba a traducir su párrafo por fragmentos. Cuentan como
+      usados también los que nombran aria-labelledby, headers, for y
+      similares (IDREF_ATTR_RE): quitarlos dejaba referencias rotas;
     - cursiva o negrita hecha con una clase (<span class="italic">) pasa a
       <i class="italic">: se ve igual y viaja como *x*. Antes ese formato se
       perdía en la traducción si el texto cambiaba (en un libro, 87 de 279);
@@ -1368,6 +1377,13 @@ def block_mode(target: Tag) -> str:
         text = target.get_text()
         return ("nodes" if nested or format_pieces(target) or any(c in text for c in "*[]")
                 else "md")
+    # Sin links también: un subrayado o un span que marca letras de una
+    # palabra («bu<span class="underline">tt</span>on») no viaja como
+    # Markdown y se perdía al traducir el párrafo entero. La cursiva y la
+    # negrita sí viajan (*x*), y en fórmulas (<em>x</em><sup>n</sup>) no se
+    # quieren fragmentos
+    if any(mnemonic_mark(t, target) for t in format_pieces(target)):
+        return "nodes"
     if scripts or any(t.name in MD_TAGS for t in target.find_all(True)):
         return "plain" if "*" in target.get_text() else "md"
     return "plain"
@@ -1871,6 +1887,24 @@ def format_pieces(target: Tag) -> list[Tag]:
     return found
 
 
+def mnemonic_mark(tag: Tag, target: Tag) -> bool:
+    """¿Letras marcadas de una mnemotecnia en un bloque sin links? Un trozo
+    corto con formato que no viaja como Markdown (subrayado, span): «bu<u>tt</u>on»,
+    «<u>H</u>ealthy». Varias mayúsculas cuentan solo al final de una palabra
+    que empieza en minúscula («lett<u>ER</u>»): si no, son una sigla en
+    versalitas («<span class="versal">LKW</span>s», «West<span
+    class="versal">LB</span>») o versalitas de un título («J<small>OHN</small>»),
+    que se traducen con el párrafo entero."""
+    text = tag.get_text()
+    if tag.name in MD_TAGS or sum(c.isalpha() for c in text) > WORD_PIECE_MAX_LETTERS:
+        return False
+    if sum(c.isupper() for c in text) < 2:
+        return True
+    prev = glued(tag.find_all(string=True)[0], target, False)
+    word = str(prev).split()[-1] if prev is not None and str(prev).split() else ""
+    return word[:1].islower()
+
+
 # Trozo de palabra con formato (docstring, punto 18): hasta este largo se
 # conserva (letras subrayadas de una mnemotecnia: «ER», «aw», «ain»); más
 # largo, se quita el formato y se traduce la palabra entera (una compuesta:
@@ -2007,6 +2041,10 @@ def book_root(html_file: Path) -> Path:
     return html_file.parent
 
 
+IDREF_ATTR_RE = re.compile(r'\b(?:aria-(?:labelledby|describedby|controls|owns|details|flowto|'
+                           r'activedescendant|errormessage)|headers|for|list|form)="([^"]+)"')
+
+
 @functools.lru_cache(maxsize=8)
 def book_style(root: Path) -> BookStyle:
     """Lo que la normalización necesita saber del libro: qué clases del CSS
@@ -2044,6 +2082,10 @@ def book_style(root: Path) -> BookStyle:
                     bold.add(cls)
     for text in docs:
         ids.update(unquote(t) for t in re.findall(r'(?:href|src)="[^"]*#([^"]+)"', text))
+        # Atributos que nombran ids sin #: borrar esos ids dejaba referencias
+        # rotas (aria-labelledby="pg1" de cada marcador de página)
+        for refs in IDREF_ATTR_RE.findall(text):
+            ids.update(refs.split())
     return BookStyle(frozenset(italic - normal), frozenset(bold), frozenset(typed),
                      frozenset(ids), span_rules, pdf_layout(root))
 

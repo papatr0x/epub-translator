@@ -20,7 +20,7 @@
 
 ## Environment / tools
 - Python venv in `.venv/` (deps: beautifulsoup4, lxml, mlx_lm). Run with `.venv/bin/python`.
-- Tests with stdlib `unittest` (no extra deps): `.venv/bin/python -m unittest discover tests`. `tests/test_units.py` covers HTML fragments with a fake translator; `tests/test_books.py` compares the books in `work/` against snapshots in `tests/snapshots/` (git-ignored; refresh with `UPDATE_SNAPSHOTS=1` after an intended output change). No linter or build step; also verify by opening the EPUB in Apple Books.
+- Tests with stdlib `unittest` (no extra deps): `.venv/bin/python -m unittest discover tests`. `tests/cases/<problem>/` holds one excerpt per fixed problem (real structure and CSS, rewritten text, `case.json` with the fake model replies and expectations), run end to end by `tests/test_cases.py`; add a case with every fix. `tests/test_units.py` covers HTML fragments with a fake translator; `tests/test_books.py` compares the books in `work/` against snapshots in `tests/snapshots/` (git-ignored; refresh with `UPDATE_SNAPSHOTS=1` after an intended output change). No linter or build step; also verify by opening the EPUB in Apple Books.
 
 ## Run
 ```bash

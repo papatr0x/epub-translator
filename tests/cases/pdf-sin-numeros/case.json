@@ -1,0 +1,34 @@
+{
+ "problem": "Libro desde PDF cuya conversión quitó los números de página: se detecta por los cortes (párrafos largos sin terminar seguidos de uno en minúscula). Se unen las líneas partidas (con la palabra cortada «function-» + «ing»), se quita la cabecera pegada al final («…under the gar-The Quiet Garden Way» / «den path…») y cada destino del índice NCX empieza en página nueva con su título centrado; el índice del libro pierde el subrayado.",
+ "pdf": true,
+ "spine": [
+  "index_split_000.html",
+  "index_split_001.html"
+ ],
+ "asked_some": [
+  "During the dry months of year 2 the old garden near the river kept functioning because the roots had found the water that the gardeners could not see from above."
+ ],
+ "not_asked": [
+  "The Quiet Garden Way"
+ ],
+ "expect": {
+  "index_split_001.html": {
+   "contains": [
+    "kept functioning because the roots",
+    "et-pdf-section",
+    "had gone under the garden path, and the next spring"
+   ],
+   "absent": [
+    "function-",
+    "Garden Way"
+   ]
+  },
+  "index_split_000.html": {
+   "contains": [
+    "et-pdf-title",
+    "et-pdf-subtitle",
+    "et-pdf-toc"
+   ]
+  }
+ }
+}
