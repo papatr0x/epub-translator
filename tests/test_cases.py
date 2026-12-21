@@ -18,10 +18,17 @@ case.json:
     notes        notas de traducción del libro (formato de <libro>.notas.md)
     replies      {texto pedido: respuesta del modelo}. Lo que no está se
                  contesta igual al pedido; null = el modelo no logra traducirlo
+    judge        {traducción: veredicto del juez} (revisión de calidad); lo
+                 que no está es "OK"
+    confirm      {traducción: respuesta de la confirmación}; por defecto "NO"
+    fixes        {texto: retraducción con la indicación del juez}; por defecto,
+                 la misma de replies
     asked        textos que se le deben pedir al modelo (exactamente esos)
     asked_some   textos que se le deben pedir (entre otros)
     not_asked    textos que no se le deben pedir
-    expect       {archivo del EPUB armado: {"contains": [...], "absent": [...]}}
+    expect       {archivo del EPUB armado: {"contains": [...], "absent": [...]}};
+                 "work/<archivo>" es un archivo de la carpeta de trabajo del
+                 libro (el reporte de la revisión de calidad)
     pdf          true / false: si el libro se detecta como hecho desde PDF
 
 Agregar un caso es agregar una carpeta: no hace falta tocar este archivo.
@@ -42,7 +49,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from epub_translate import config, pipeline  # noqa: E402
 from epub_translate.build import build  # noqa: E402
-from epub_translate.config import DEFAULT_MODEL, REVIEW_SYSTEM_PROMPT, select_model  # noqa: E402
+from epub_translate.config import (  # noqa: E402
+    CONFIRM_SYSTEM_PROMPT, DEFAULT_MODEL, JUDGE_SYSTEM_PROMPT, REVIEW_SYSTEM_PROMPT, select_model,
+)
 from epub_translate.llm import clean_output  # noqa: E402
 from epub_translate.normalize import book_style  # noqa: E402
 from epub_translate.pdf import pdf_layout  # noqa: E402
@@ -105,16 +114,25 @@ class FakeTranslator:
     validación (output_problem) y fallo con el original."""
     asked: list[str] = []
     replies: dict = {}
+    spec: dict = {}
 
     def __init__(self, src_lang, tgt_lang, cache, spec, batch):
+        self.src_lang, self.tgt_lang = src_lang, tgt_lang
         self.cache = cache
         self.generated = 0
 
-    def translate_many(self, texts, failed, system=None, save=None):
+    def translate_many(self, texts, failed, system=None, save=None, feedback=None):
         for text in texts:
-            if system is None:
+            judged = text.split(" translation:\n", 1)[-1].split("\n\nReported problem:")[0]
+            if system is None and feedback and text in feedback:
+                reply = self.spec.get("fixes", {}).get(text, self.replies.get(text, text))
+            elif system is None:
                 FakeTranslator.asked.append(text)
                 reply = self.replies.get(text, text)
+            elif system == JUDGE_SYSTEM_PROMPT:
+                reply = self.spec.get("judge", {}).get(judged, "OK")
+            elif system == CONFIRM_SYSTEM_PROMPT:
+                reply = self.spec.get("confirm", {}).get(judged, "NO")
             elif system == REVIEW_SYSTEM_PROMPT:
                 reply = self.replies.get(text, text)  # sin cambios
             else:
@@ -143,6 +161,7 @@ def run_case(case_dir: Path) -> tuple[dict, list[str], dict[str, str], str]:
         if "notes" in spec:
             epub.with_name(f"{epub.stem}.notas.md").write_text(spec["notes"], encoding="utf-8")
         FakeTranslator.asked, FakeTranslator.replies = [], spec.get("replies", {})
+        FakeTranslator.spec = spec
         log = io.StringIO()
         model = select_model(DEFAULT_MODEL)
         with mock.patch.object(config, "WORK_ROOT", work_root), \
@@ -157,6 +176,8 @@ def run_case(case_dir: Path) -> tuple[dict, list[str], dict[str, str], str]:
         with zipfile.ZipFile(out) as z:
             files = {n.removeprefix("OEBPS/"): z.read(n).decode("utf-8", "replace")
                      for n in z.namelist()}
+        files.update({f"work/{f.name}": f.read_text(encoding="utf-8")
+                      for f in (work_root / case_dir.name).glob("*.md")})
     spec["_pdf"] = pdf
     return spec, FakeTranslator.asked, files, log.getvalue()
 

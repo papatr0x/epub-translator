@@ -32,6 +32,7 @@ from .epub import (
 from .llm import Translator
 from .names import build_names_glossary
 from .notes import Note, load_notes, names_path, notes_files
+from .quality import quality_report_path, review_quality
 from .review import review_gender
 from .text import output_problem, split_ws
 from .units import lookup_core, translate_fragment
@@ -94,10 +95,13 @@ def confirm_plan(input_epub: Path, src_lang: str, tgt_lang: str, work_dir: Path,
 
 
 def run(input_epub: Path, src_lang: str, tgt_lang: str, spec: ModelSpec,
-        batch: int = BATCH_SIZE, ask: bool = True) -> bool:
+        batch: int = BATCH_SIZE, ask: bool = True, review: bool = True,
+        review_all: bool = False) -> bool:
     """Extrae el EPUB y traduce a la caché todo lo que falte, con el modelo
     `spec` y `batch` secuencias en paralelo. Con `ask`, antes de cargar el
-    modelo muestra el plan y pide confirmación. Devuelve False si el usuario
+    modelo muestra el plan y pide confirmación. Con `review`, después revisa
+    la calidad de las traducciones sospechosas, o de todas con `review_all`
+    (punto 24). Devuelve False si el usuario
     decide no empezar."""
     work_dir, src_dir = book_dirs(input_epub)
     created_work_dir = not work_dir.exists()
@@ -180,6 +184,11 @@ def run(input_epub: Path, src_lang: str, tgt_lang: str, spec: ModelSpec,
             model_file(work_dir).write_text(spec.repo + "\n", encoding="utf-8")
             tr.translate_many(list(missing), failed)
         translated_now = tr.generated
+        # Antes que la concordancia: así esta revisa también lo que se retraduce.
+        # TranslateGemma no sigue las instrucciones del juez.
+        if review and spec.kind == "chat":
+            review_quality(tr, cache, html_files, title_texts + ncx_texts,
+                           quality_report_path(input_epub, src_lang, tgt_lang), review_all)
         if tgt_lang.split("-")[0].lower() == "es" and spec.kind == "chat":
             review_gender(tr, cache, html_files, title_texts + ncx_texts)
     except KeyboardInterrupt:

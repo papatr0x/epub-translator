@@ -1,0 +1,24 @@
+{
+ "problem": "El modelo pasaba texto plano a LaTeX aunque el prompt lo prohíbe: «Chi-2» salía «$\\chi^{2}$» y una flecha de vector rota salía «$\\vec{v}$». output_problem lo rechazaba también en el reintento y el párrafo quedaba en inglés. unwrap_math escribe en Unicode el LaTeX simple (χ², v⃗); lo que no se puede (\\pmod) se sigue rechazando.",
+ "replies": {
+  "Chi-2 closing notes.": "Notas finales sobre la prueba de $\\chi^{2}$.",
+  "The Chi-2 check assumes that the expected counts, E": "La prueba de $\\chi^{2}$ supone que los recuentos esperados, E",
+  "Vectors are written in many ways, such as **v**, and⃗ *v*. Pick one and keep it.": "Los vectores se escriben de muchas formas, como **v** y $\\vec{v}$. Elija una y manténgala.",
+  "The remainder is a square mod p for every odd prime.": "El resto es un cuadrado $a \\pmod p$ para todo primo impar."
+ },
+ "expect": {
+  "text/s17.xhtml": {
+   "contains": [
+    "<strong>Notas finales sobre la prueba de χ².</strong> La prueba de χ² supone que los recuentos esperados, E<sub>i</sub>",
+    " y v⃗. Elija una y manténgala.",
+    "The remainder is a square mod p for every odd prime."
+   ],
+   "absent": [
+    "$",
+    "\\chi",
+    "\\vec",
+    "pmod"
+   ]
+  }
+ }
+}

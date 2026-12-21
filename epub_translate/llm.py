@@ -81,7 +81,8 @@ class Translator:
         self._build_prefix_cache()
         print(f"[model] Listo ({time.time() - t0:.1f}s)\n", flush=True)
 
-    def _prompt(self, text: str, system: str | None = None) -> tuple[list[int], int]:
+    def _prompt(self, text: str, system: str | None = None,
+                extra: str | None = None) -> tuple[list[int], int]:
         """Devuelve (tokens del prompt, max_tokens para esta salida).
 
         TranslateGemma recibe los idiomas como campos del mensaje (no como una
@@ -90,7 +91,8 @@ class Translator:
         general ("chat") recibe instrucciones de traductor como mensaje de
         sistema, con las notas al final, y el razonamiento desactivado.
         `system` reemplaza las instrucciones de traductor (revisión de
-        concordancia); en ese caso no se agregan notas."""
+        concordancia); en ese caso no se agregan notas. `extra` se agrega al
+        final de las instrucciones (la indicación para retraducir, punto 24)."""
         block = "" if system else self.cache.notes_block(text)
         n_in = len(self.tokenizer.encode(text))
         max_tokens = int(n_in * MAX_TOKENS_FACTOR) + MAX_TOKENS_MARGIN
@@ -100,6 +102,8 @@ class Translator:
                 quotes=TARGET_QUOTES.get(self.tgt_lang.split("-")[0].lower(), ""))
             if block:
                 system += "\n\n" + block
+            if extra:
+                system += "\n\n" + extra
             # enable_thinking=False: sin esto Gemma 4 "piensa" antes de responder
             # y gasta el límite de tokens (en la prueba, 52 de 52 salidas cortadas)
             prompt = self.tokenizer.apply_chat_template(
@@ -147,7 +151,8 @@ class Translator:
         self.prefix, self.prefix_cache = samples[0][:n], cache
 
     def translate_many(self, texts: list[str], failed: set[str],
-                       system: str | None = None, save=None):
+                       system: str | None = None, save=None,
+                       feedback: dict[str, str] | None = None):
         """Traduce `texts` y guarda cada resultado en la caché apenas termina.
         Si la salida es mala (bucle, cortada, demasiado larga) se reintenta una vez
         con penalización de repetición y el doble de max_tokens; si vuelve a
@@ -156,7 +161,9 @@ class Translator:
 
         Con `system` y `save(texto, resultado, fallo)` sirve para otras pasadas
         sobre el modelo (la revisión de concordancia): otro prompt y otra forma
-        de guardar el resultado."""
+        de guardar el resultado. `feedback` agrega a las instrucciones de un
+        texto una indicación propia (retraducir lo que marcó la revisión de
+        calidad, punto 24)."""
         import mlx.core as mx
         from mlx_lm.generate import BatchGenerator
         from mlx_lm.sample_utils import make_logits_processors
@@ -192,7 +199,7 @@ class Translator:
             while queue and len(active) < batch:
                 text, attempt = queue.pop()
                 try:
-                    prompt, max_tokens = self._prompt(text, system)
+                    prompt, max_tokens = self._prompt(text, system, (feedback or {}).get(text))
                 except Exception as e:
                     print(f"    ⚠ Error preparando prompt: {e}", flush=True)
                     failed.add(text)

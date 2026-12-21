@@ -91,14 +91,49 @@ def output_problem(src: str, out: str) -> str | None:
 
 
 LATEX_MARKS = (r"\$", r"\\[A-Za-z]{2,}")
-INLINE_MATH_RE = re.compile(r"\$([^$\\\n]{1,60})\$")
+INLINE_MATH_RE = re.compile(r"\$([^$\n]{1,60})\$")
+# LaTeX simple que se puede escribir en Unicode (unwrap_math)
+_GREEK = dict(zip(("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu "
+                   "xi omicron pi rho sigma tau upsilon phi chi psi omega").split(),
+                  "αβγδεζηθικλμνξοπρστυφχψω"))
+LATEX_SYMBOLS = {
+    **_GREEK, **{g.capitalize(): c.upper() for g, c in _GREEK.items()},
+    "times": "×", "cdot": "·", "pm": "±", "le": "≤", "leq": "≤", "ge": "≥",
+    "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "infty": "∞", "to": "→",
+    "rightarrow": "→", "ldots": "…", "dots": "…", "in": "∈",
+}
+LATEX_ACCENTS = {"vec": "\u20d7", "bar": "\u0305", "hat": "\u0302", "tilde": "\u0303"}
+LATEX_STYLE_RE = re.compile(r"\\(?:mathrm|mathit|mathbf|text|operatorname)\{([^{}]*)\}")
+LATEX_ACCENT_RE = re.compile(r"\\(vec|bar|hat|tilde)\s*(?:\{(\w)\}|(\w))")
+LATEX_SCRIPT_RE = re.compile(r"([\^_])(?:\{([^{}]*)\}|(\w))")
+SUPERSCRIPTS = dict(zip("0123456789+-=()in", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁱⁿ"))
+SUBSCRIPTS = dict(zip("0123456789+-=()aeijknmox", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑᵢⱼₖₙₘₒₓ"))
+
+
+def latex_text(expr: str) -> str | None:
+    """Fórmula LaTeX simple en Unicode («\\chi^{2}» → «χ²», «\\vec{u}» →
+    «u⃗»); None si queda algo que no se puede escribir así."""
+    expr = LATEX_STYLE_RE.sub(r"\1", expr)
+    expr = LATEX_ACCENT_RE.sub(lambda m: (m[2] or m[3]) + LATEX_ACCENTS[m[1]], expr)
+    expr = re.sub(r"\\([A-Za-z]+)", lambda m: LATEX_SYMBOLS.get(m[1], m[0]), expr)
+
+    def script(m: re.Match) -> str:
+        table = SUPERSCRIPTS if m[1] == "^" else SUBSCRIPTS
+        body = m[2] if m[2] is not None else m[3]
+        return "".join(table[c] for c in body) if all(c in table for c in body) else m[0]
+
+    expr = LATEX_SCRIPT_RE.sub(script, expr)
+    return None if re.search(r"[\\{}^_]", expr) else expr
 
 
 def unwrap_math(src: str, out: str) -> str:
-    """Quita el $…$ que el modelo agrega a una fórmula simple («funciones $f$»)
-    si el original no tiene $. Lo que sigue en LaTeX (\\pmod…) lo marca
-    output_problem."""
-    return out if "$" in src else INLINE_MATH_RE.sub(r"\1", out)
+    """Quita el $…$ que el modelo agrega a una fórmula simple si el original no
+    tiene $: «funciones $f$» → «funciones f», «prueba de $\\chi^{2}$» (el
+    original decía «Chi-2») → «prueba de χ²». Lo que no se puede escribir sin
+    LaTeX (\\pmod, \\frac…) queda y lo marca output_problem."""
+    if "$" in src:
+        return out
+    return INLINE_MATH_RE.sub(lambda m: latex_text(m[1]) or m[0], out)
 
 
 def math_fragment(node: NavigableString) -> bool:

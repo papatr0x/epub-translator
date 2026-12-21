@@ -24,6 +24,7 @@ Módulos (en orden de dependencia; ninguno importa a uno posterior):
     book       apply_translations: aplicar la caché a un capítulo
     review     revisión de concordancia (punto 15)
     names      glosario de nombres (punto 17)
+    quality    revisión de calidad con el modelo (punto 24)
     pipeline   run(): plan, confirmación, rondas y pasadas extra
     build      armar el EPUB traducido desde la caché
     cli        argumentos y main() de los scripts de la raíz
@@ -343,8 +344,11 @@ Otras decisiones:
       palabras de dos letras («i», «f (») no se traduce: el subíndice i
       salía «yo» y «n(n» salía «n(n(».
     - El prompt pide copiar fórmulas y variables tal cual. El modelo a veces
-      las pasaba a LaTeX: un $f$ simple se desenvuelve (unwrap_math), y lo
-      que sigue en LaTeX («\\pmod») se reintenta (output_problem).
+      las pasaba a LaTeX, también en libros sin fórmulas («Chi-2» →
+      «$\\chi^{2}$», 4 párrafos de un libro de estadística). El LaTeX simple
+      se escribe en Unicode (unwrap_math): $f$ → f, $\\chi^{2}$ → χ²,
+      $\\vec{u}$ → u⃗. Lo que no se puede escribir así («\\pmod», «\\frac») se
+      reintenta y, si sigue, queda el original (output_problem).
 
 23. Texto alternativo y descripción  (translate_alt, translate_fragment)
     - El alt de las imágenes se traduce si describe la imagen con palabras:
@@ -357,6 +361,35 @@ Otras decisiones:
     - <dc:description> del OPF (la ficha del libro en el lector) trae HTML
       escapado: se traduce como los párrafos del libro, unidad por unidad, y
       queda en el original si falta alguna.
+
+24. Revisión de calidad  (quality.py, --sin-revision, --revision-completa)
+    Los chequeos mecánicos (punto 9) no ven una traducción bien formada que
+    dice otra cosa. Con un modelo "chat", al terminar de traducir y antes de
+    la concordancia (así esta revisa también lo retraducido):
+    - Por defecto solo van al juez los textos sospechosos (suspect): largo
+      anómalo respecto de la mediana del libro, palabras del original que
+      siguen en la traducción, números distintos; además, títulos e índice.
+      Son 3-4% del libro (~1 min). Revisarlo todo (--revision-completa)
+      cuesta algo más de la mitad que traducir: en una muestra de 300 textos,
+      de los 35 que marcó el juez estas reglas solo tenían 4. Un error de
+      sentido («own agenda» → «su propio ritmo») no deja huella mecánica.
+    - Un juez (JUDGE_SYSTEM_PROMPT) recibe original y traducción y responde
+      OK o «ERROR: <omission|addition|meaning|untranslated>: <explicación>».
+      Con un prompt menos estricto marcaba 95 de 300 textos (sinónimos,
+      matices); con el actual, 35.
+    - Una confirmación (CONFIRM_SYSTEM_PROMPT, solo sobre lo marcado)
+      descarta lo discutible: de esos 35 quedaron 13, la mayoría errores
+      reales («Immature play» → «Obra de teatro inmadura»).
+    - Lo confirmado se retraduce con el problema y la traducción anterior en
+      las instrucciones (QUALITY_FIX, translate_many(feedback=...)) y la
+      versión nueva pasa por juez y confirmación: si está bien, reemplaza a
+      la anterior; si no, queda la anterior.
+    - Lo aprobado se guarda con "q" en la caché apenas llega el veredicto
+      (un corte no pierde lo revisado) y no se revisa de nuevo. Lo
+      que no se logra corregir queda sin marca (se intenta otra vez al
+      relanzar) y va a work/<libro>/revision_<src>-<tgt>.md, que se reescribe
+      en cada revisión. El reporte es para el usuario: no hace falta leer
+      el libro para saber qué quedó dudoso.
 
 Uso:
     .venv/bin/python translate_epub.py <entrada.epub> --src <idioma> [--tgt es] [--batch 32] [-q]

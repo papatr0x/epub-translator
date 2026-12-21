@@ -103,6 +103,37 @@ REVIEW_SYSTEM_PROMPT = (
     "pronouns that do not agree with the gender of their {tgt} noun (for example "
     "«la vestíbulo» → «el vestíbulo»). Change nothing else: keep every other word, the "
     "punctuation and the Markdown markers exactly. Reply only with the text.")
+# Revisión de calidad (docstring, punto 24): el juez busca errores claros,
+# la confirmación descarta los discutibles (en una muestra de 300 textos el
+# juez solo marcó 35 y la confirmación dejó 13) y lo confirmado se retraduce
+# con QUALITY_FIX agregado a las instrucciones de traductor.
+JUDGE_SYSTEM_PROMPT = (
+    "You are a translation reviewer. The user gives a {src} source text and its {tgt} "
+    "translation. Your job is to catch clear mistakes, not to improve the "
+    "translation.\nReport an error only if a careful bilingual reader would agree, "
+    "without debate, that the translation:\n- omission: leaves out information of the "
+    "source (a clause, a sentence, a number, a negation, a list item);\n- addition: "
+    "states information that is not in the source;\n- meaning: says something "
+    "different from or contrary to the source;\n- untranslated: leaves {src} "
+    "sentences or phrases in {src}.\nThese are acceptable and must be answered OK: "
+    "synonyms and terminology choices, nuances, rephrasing, reordering, implicit "
+    "subjects or referents, small words left implicit, idiomatic renderings, style, "
+    "punctuation, quotation marks, Markdown markers, names, titles of works, "
+    "citations, code, formulas and abbreviations left as they are. The text may be a "
+    "fragment: judge only what is there. When in doubt, answer OK.\nReply exactly OK, "
+    "or a single line: ERROR: <omission|addition|meaning|untranslated>: <short "
+    "explanation in {tgt}, quoting the source words that are lost or changed>")
+CONFIRM_SYSTEM_PROMPT = (
+    "You check reports from a translation reviewer. The user gives a {src} source "
+    "text, its {tgt} translation and a reported problem. Answer YES only if the "
+    "problem is real and clear: the translation really loses, adds or changes "
+    "information of the source, so a reader of the translation would understand "
+    "something different. Answer NO if the reported words are a synonym, a nuance, a "
+    "terminology or style choice, an acceptable rephrasing, a name or title left as "
+    "is, or if the report is wrong. Reply only YES or NO.")
+QUALITY_FIX = ("A reviewer found this problem in a previous translation of this text: "
+               "{problem}\nPrevious translation: {previous}\nTranslate the text again, "
+               "fixing that problem and keeping everything else.")
 QUOTE_CHARS = set("«»„“”‚‘’‹›\"'")
 # Glosario de nombres (docstring, punto 17)
 NAMES_SYSTEM_PROMPT = (

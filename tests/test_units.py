@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from epub_translate.cache import TranslationCache  # noqa: E402
 from epub_translate.names import enforce_names, glossary_names  # noqa: E402
 from epub_translate.notes import Note, notes_block, parse_notes  # noqa: E402
+from epub_translate.quality import parse_verdict, review_quality, suspect  # noqa: E402
 from epub_translate.review import agreement_only, gender_suspect  # noqa: E402
 from epub_translate.text import output_problem, split_ws, unwrap_math  # noqa: E402
 from epub_translate.units import (  # noqa: E402
@@ -305,6 +306,48 @@ class GenderReview(unittest.TestCase):
         self.assertTrue(agreement_only("la vestíbulo oscuro", "el vestíbulo oscuro"))
         self.assertFalse(agreement_only("la vestíbulo oscuro", "el pasillo oscuro"))
 
+
+
+class Quality(unittest.TestCase):
+    def test_parse_verdict(self):
+        self.assertIsNone(parse_verdict("OK"))
+        self.assertIsNone(parse_verdict("OK."))
+        self.assertEqual(parse_verdict("ERROR: Meaning:  «play» es juego,\n no obra"),
+                         "meaning: «play» es juego, no obra")
+        self.assertIsNone(parse_verdict("ERROR: style: suena raro"))  # tipo no válido
+        self.assertIsNone(parse_verdict("La traducción es correcta."))
+
+    def test_suspect(self):
+        src = "The child must say the rule aloud before each turn of the game."
+        self.assertIsNone(suspect(src, "El niño debe decir la regla en voz alta antes de "
+                                       "cada turno del juego.", 1.1))
+        self.assertEqual(suspect(src, "El niño debe decir la regla.", 1.1), "largo")
+        self.assertEqual(suspect("we went home after school", "we went home after escuela",
+                                 1.1), "sin traducir")
+        self.assertEqual(suspect("Ages 3 to 5", "De 3 años", 1.1), "números")
+        # Nombres propios repetidos no cuentan como palabras sin traducir
+        self.assertIsNone(suspect("Vygotsky and Luria met", "Vygotsky y Luria se conocieron", 1.1))
+
+    def test_interrupted_review_keeps_what_was_approved(self):
+        class Stopping:
+            """El juez aprueba el primer texto y se interrumpe (Ctrl+C)."""
+            src_lang, tgt_lang = "en", "es"
+
+            def translate_many(self, texts, failed, system=None, save=None, feedback=None):
+                save(texts[0], "OK", False)
+                raise KeyboardInterrupt
+
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            cache = TranslationCache(d / "c.jsonl", "en", "es", model="m/x")
+            cache.put("One cat.", "Un gato.")
+            cache.put("Two dogs.", "Dos perros.")
+            with self.assertRaises(KeyboardInterrupt):
+                review_quality(Stopping(), cache, [], ["One cat.", "Two dogs."], d / "r.md")
+            cache.close()
+            again = TranslationCache(d / "c.jsonl", "en", "es", model="m/x", read_only=True)
+            self.assertEqual([again.is_judged(t) for t in ("One cat.", "Two dogs.")],
+                             [True, False])
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,48 @@
+{
+ "problem": "Los errores de sentido u omisiones no se ven en un chequeo de forma. La revisión de calidad pasa por el juez solo lo sospechoso (largo anómalo, palabras sin traducir, números distintos; además títulos e índice): una confirmación descarta lo discutible, lo confirmado se retraduce con el problema como indicación y se vuelve a juzgar; lo que no se arregla queda como estaba y va al reporte. Un error de sentido sin huella mecánica no se revisa (solo con --revision-completa).",
+ "replies": {
+  "Saying the rules": "Decir las reglas",
+  "The child must say the rule aloud before each turn, and the teacher listens to check that it matches the card.": "El niño debe decir la regla.",
+  "Children aged 3 to 5 can hold one rule in mind at a time.": "Los niños de 3 años pueden tener en mente una regla a la vez.",
+  "Children often follow their own agenda during free time.": "Los niños suelen seguir su propio ritmo durante el tiempo libre."
+ },
+ "judge": {
+  "El niño debe decir la regla.": "ERROR: omission: falta «aloud before each turn» y lo que hace el maestro",
+  "Los niños de 3 años pueden tener en mente una regla a la vez.": "ERROR: omission: falta «to 5»",
+  "Los niños de 3 a 4 años pueden tener en mente una regla a la vez.": "ERROR: meaning: «3 to 5» es de 3 a 5 años",
+  "Los niños suelen seguir su propio ritmo durante el tiempo libre.": "ERROR: meaning: «agenda» no es «ritmo»"
+ },
+ "confirm": {
+  "El niño debe decir la regla.": "YES",
+  "Los niños de 3 años pueden tener en mente una regla a la vez.": "YES",
+  "Los niños de 3 a 4 años pueden tener en mente una regla a la vez.": "YES",
+  "Los niños suelen seguir su propio ritmo durante el tiempo libre.": "YES"
+ },
+ "fixes": {
+  "The child must say the rule aloud before each turn, and the teacher listens to check that it matches the card.": "El niño debe decir la regla en voz alta antes de cada turno, y el maestro escucha para comprobar que coincide con la tarjeta.",
+  "Children aged 3 to 5 can hold one rule in mind at a time.": "Los niños de 3 a 4 años pueden tener en mente una regla a la vez."
+ },
+ "expect": {
+  "chapter01.xhtml": {
+   "contains": [
+    "<p>El niño debe decir la regla en voz alta antes de cada turno, y el maestro escucha para comprobar que coincide con la tarjeta.</p>",
+    "<p>Los niños de 3 años pueden tener en mente una regla a la vez.</p>",
+    "<p>Los niños suelen seguir su propio ritmo durante el tiempo libre.</p>"
+   ],
+   "absent": [
+    "3 a 4"
+   ]
+  },
+  "work/revision_en-es.md": {
+   "contains": [
+    "2 textos revisados, 2 con errores, 1 corregidos, 1 sin corregir",
+    "## 1. meaning: «3 to 5» es de 3 a 5 años",
+    "- Original: Children aged 3 to 5 can hold one rule in mind at a time.",
+    "- Traducción: Los niños de 3 años pueden tener en mente una regla a la vez."
+   ],
+   "absent": [
+    "agenda"
+   ]
+  }
+ }
+}

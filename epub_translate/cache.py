@@ -23,7 +23,8 @@ class TranslationCache:
       original: el libro se puede armar igual (ese párrafo queda sin traducir),
       pero translate_epub.py lo vuelve a intentar en la próxima ejecución.
     - Una traducción ya revisada por la revisión de concordancia se guarda con
-      "g": 1, para no revisarla de nuevo (docstring, punto 15).
+      "g": 1, para no revisarla de nuevo (docstring, punto 15); una ya
+      aprobada por la revisión de calidad, con "q": 1 (punto 24).
     - read_only=True permite que build_epub.py la lea mientras translate_epub.py
       sigue escribiendo: solo se agregan líneas, nunca se reescribe el archivo.
     """
@@ -38,6 +39,7 @@ class TranslationCache:
         self.data: dict[str, str] = {}
         self.failed_keys: set[str] = set()  # claves guardadas con el original
         self.checked_keys: set[str] = set()  # concordancia ya revisada
+        self.judged_keys: set[str] = set()  # calidad ya revisada (punto 24)
         if path.exists():
             with path.open(encoding="utf-8") as f:
                 for line in f:
@@ -51,10 +53,11 @@ class TranslationCache:
                         self.failed_keys.add(entry["k"])
                     else:
                         self.failed_keys.discard(entry["k"])
-                    if entry.get("g"):
-                        self.checked_keys.add(entry["k"])
-                    else:
-                        self.checked_keys.discard(entry["k"])
+                    for flag, keys in (("g", self.checked_keys), ("q", self.judged_keys)):
+                        if entry.get(flag):
+                            keys.add(entry["k"])
+                        else:
+                            keys.discard(entry["k"])
         self._fh = None
         if read_only:
             return
@@ -86,7 +89,12 @@ class TranslationCache:
         """¿La traducción de `text` ya pasó por la revisión de concordancia?"""
         return self._key(text) in self.checked_keys
 
-    def put(self, text: str, translated: str, failed: bool = False, checked: bool = False):
+    def is_judged(self, text: str) -> bool:
+        """¿La traducción de `text` ya pasó por la revisión de calidad?"""
+        return self._key(text) in self.judged_keys
+
+    def put(self, text: str, translated: str, failed: bool = False, checked: bool = False,
+            judged: bool = False):
         key = self._key(text)
         self.data[key] = translated
         entry = {"k": key, "t": translated}
@@ -95,11 +103,13 @@ class TranslationCache:
             self.failed_keys.add(key)
         else:
             self.failed_keys.discard(key)
-        if checked:
-            entry["g"] = 1
-            self.checked_keys.add(key)
-        else:
-            self.checked_keys.discard(key)
+        for flag, on, keys in (("g", checked, self.checked_keys),
+                               ("q", judged, self.judged_keys)):
+            if on:
+                entry[flag] = 1
+                keys.add(key)
+            else:
+                keys.discard(key)
         self._fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
         # flush por entrada: el costo es despreciable al lado de la generación
         # (~0.4 s por texto) y garantiza que el progreso quede en disco.

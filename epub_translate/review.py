@@ -97,7 +97,10 @@ def review_gender(tr: "Translator", cache: TranslationCache, html_files: list[Pa
         fixed += ok
         rejected += changed and not ok
         for text in pending[translation]:
-            cache.put(text, result if ok else translation, checked=True)
+            # Corregir la concordancia no cambia el sentido: la marca de la
+            # revisión de calidad se conserva
+            cache.put(text, result if ok else translation, checked=True,
+                      judged=cache.is_judged(text))
 
     tr.translate_many(list(pending), set(), system=REVIEW_SYSTEM_PROMPT, save=save)
     print(f"[review] {fixed} corregidos, {len(pending) - fixed - rejected} sin cambios"

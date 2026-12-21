@@ -173,6 +173,23 @@ notas, y puedes corregirlo: al relanzar la traducción se rehacen solo los párr
 nombres que cambiaste. Si lo borras, se vuelve a generar; si le quitas todas las entradas,
 no se usa.
 
+### Revisión de calidad
+
+Con Gemma 4, al terminar de traducir el mismo modelo revisa las traducciones sospechosas contra
+su original: las de largo anómalo, con palabras del original que siguen igual o con números
+distintos, además de los títulos y el índice (3-4% del libro, cerca de un minuto). Busca errores
+claros: información omitida o agregada, sentido cambiado o frases sin traducir (no estilo ni
+sinónimos). Lo que marca pasa por una segunda pregunta que descarta lo discutible;
+lo confirmado se retraduce con el problema como indicación y la versión nueva se vuelve a
+revisar. En una muestra de 300 párrafos marcó 13 (por ejemplo, *Immature play* traducido como
+«obra de teatro inmadura»).
+
+Lo que no logra corregir queda como estaba y se lista en `work/<libro>/revision_<src>-<tgt>.md`
+(problema, original y traducción), que se reescribe en cada revisión. Cada traducción se revisa
+una sola vez. Un error de sentido que no cambia el largo ni deja palabras sin traducir no se ve
+así: `--revision-completa` revisa todas las traducciones (tarda algo más de la mitad que
+traducir). Para saltarla: `--sin-revision`.
+
 Con la nota de *knipsen*, los 37 párrafos del libro de prueba que usan esa palabra quedaron
 con la acepción correcta, contra 2 de cada 10 sin la nota.
 
@@ -184,6 +201,8 @@ con la acepción correcta, contra 2 de cada 10 sin la nota.
 | `--tgt es` | ambos | Idioma destino. Por defecto, español |
 | `--batch 32` | `translate_epub.py` | Párrafos en paralelo. 32 es el valor más rápido medido; bájalo si tu Mac tiene poca RAM (si la GPU se queda sin memoria, el script sigue solo con la mitad) |
 | `-q`, `--quiet` | `translate_epub.py` | Empezar sin mostrar el plan ni pedir confirmación |
+| `--sin-revision` | `translate_epub.py` | No revisar la calidad con el modelo (ver [Revisión de calidad](#revisión-de-calidad)) |
+| `--revision-completa` | `translate_epub.py` | Revisar todas las traducciones, no solo las sospechosas |
 | `--modelo gemma4` | ambos | Modelo a usar (ver [Modelos](#modelos)). Por defecto, el último usado con ese libro |
 | `salida.epub` | `build_epub.py` | Ruta del EPUB generado (por defecto, junto al original) |
 
@@ -225,6 +244,7 @@ Todo queda en `work/<nombre del libro>/`:
 | `cache_<src>-<tgt>.jsonl` | Las traducciones: es el progreso. Si lo borras, se empieza de cero |
 | `build/` | El contenido del último EPUB armado |
 | `modelo.txt` | El último modelo usado con este libro |
+| `revision_<src>-<tgt>.md` | Lo que la revisión de calidad no logró corregir |
 
 ## Google Colab
 
@@ -313,6 +333,8 @@ Notas:
    género del idioma original («la vestíbulo», por *die* Halle). Al terminar, los párrafos
    sospechosos (unos pocos por libro) pasan por una revisión que corrige solo artículos y
    terminaciones. También se aplica a libros ya traducidos: basta relanzar `translate_epub.py`.
+   Antes corre la [revisión de calidad](#revisión-de-calidad), que retraduce lo que tiene
+   errores de sentido u omisiones.
 6. **Caché:** cada traducción se agrega a un archivo JSONL apenas termina. La clave es un hash
    de modelo + idiomas + texto: lo repetido se traduce una sola vez.
 

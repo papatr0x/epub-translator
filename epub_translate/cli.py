@@ -31,6 +31,11 @@ def translation_arguments(description: str) -> argparse.ArgumentParser:
     parser.add_argument("-q", "--quiet", action="store_true",
                         help="empezar sin mostrar el plan ni pedir confirmación "
                              "(necesario en segundo plano o con la salida a un log)")
+    parser.add_argument("--sin-revision", action="store_true",
+                        help="no revisar con el modelo las traducciones sospechosas")
+    parser.add_argument("--revision-completa", action="store_true",
+                        help="revisar con el modelo todas las traducciones, no solo las "
+                             "sospechosas (tarda algo más de la mitad que traducir)")
     return parser
 
 
@@ -55,7 +60,8 @@ def start(parser: argparse.ArgumentParser) -> tuple[argparse.Namespace, Path, Mo
 def translate_main():
     args, input_epub, spec = start(translation_arguments(
         "Extrae y traduce un EPUB con un modelo local (MLX). El EPUB se arma con build_epub.py."))
-    if not run(input_epub, args.src, args.tgt, spec, args.batch, ask=not args.quiet):
+    if not run(input_epub, args.src, args.tgt, spec, args.batch, ask=not args.quiet,
+               review=not args.sin_revision, review_all=args.revision_completa):
         return
     tgt = "" if args.tgt == DEFAULT_TARGET_LANG else f" --tgt {args.tgt}"
     print(f"   Para armar el EPUB: .venv/bin/python build_epub.py "
@@ -88,7 +94,8 @@ def translate_and_build_main():
         "Traduce un EPUB y, si la traducción termina, arma el EPUB traducido."))
     # run() devuelve False si se responde "no" al plan, y termina el proceso
     # (sys.exit) si se interrumpe con Ctrl+C: en ambos casos no se llega a build().
-    if not run(input_epub, args.src, args.tgt, spec, args.batch, ask=not args.quiet):
+    if not run(input_epub, args.src, args.tgt, spec, args.batch, ask=not args.quiet,
+               review=not args.sin_revision, review_all=args.revision_completa):
         print("No se arma el EPUB: la traducción no se hizo.")
         sys.exit(1)
     print()
