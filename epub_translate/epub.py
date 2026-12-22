@@ -2,7 +2,9 @@
 
 Los «puntos» remiten al docstring de epub_translate/__init__.py."""
 
+import hashlib
 import posixpath
+import shutil
 import zipfile
 from pathlib import Path
 from urllib.parse import unquote
@@ -16,16 +18,46 @@ from .text import HTML_EXTENSIONS, has_letters, split_ws
 
 # ─── Extracción EPUB ───────────────────────────────────────────────────────────
 
+def epub_fingerprint(epub_path: Path) -> str:
+    return hashlib.sha1(epub_path.read_bytes()).hexdigest()
+
+
+def fingerprint_file(src_dir: Path) -> Path:
+    """Huella del EPUB del que salió src/ (docstring, punto 25)."""
+    return src_dir.parent / "origen.sha1"
+
+
+def source_outdated(epub_path: Path, src_dir: Path) -> bool:
+    """¿src/ salió de otra versión del EPUB (el usuario lo reemplazó)?"""
+    if not epub_path.exists():
+        return False  # sin el EPUB no hay con qué comparar
+    fp = fingerprint_file(src_dir)
+    if fp.exists():
+        return fp.read_text(encoding="utf-8").strip() != epub_fingerprint(epub_path)
+    # Carpetas de antes de la huella: el EPUB es más nuevo que lo extraído
+    return epub_path.stat().st_mtime > (src_dir / "mimetype").stat().st_mtime
+
+
 def extract_epub(epub_path: Path, src_dir: Path):
-    """Descomprime el EPUB una sola vez. src/ nunca se modifica: es la fuente
-    de verdad tanto para planificar la traducción como para armar el EPUB."""
+    """Descomprime el EPUB una vez. src/ nunca se modifica: es la fuente de
+    verdad tanto para planificar la traducción como para armar el EPUB. Si el
+    EPUB cambió desde que se extrajo, se extrae de nuevo; la caché se conserva,
+    así que solo se traduce el texto nuevo o cambiado (punto 25)."""
     if (src_dir / "mimetype").exists():
-        print(f"[extract] Ya existe en {src_dir}, skip.")
-        return
+        if not source_outdated(epub_path, src_dir):
+            if not fingerprint_file(src_dir).exists() and epub_path.exists():
+                fingerprint_file(src_dir).write_text(epub_fingerprint(epub_path) + "\n",
+                                                     encoding="utf-8")
+            print(f"[extract] Ya existe en {src_dir}, skip.")
+            return
+        print(f"[extract] {epub_path.name} cambió desde que se extrajo: se extrae de nuevo "
+              "(lo ya traducido se reutiliza).")
+        shutil.rmtree(src_dir)
     src_dir.mkdir(parents=True, exist_ok=True)
     print(f"[extract] {epub_path.name} → {src_dir}")
     with zipfile.ZipFile(epub_path) as zf:
         zf.extractall(src_dir)
+    fingerprint_file(src_dir).write_text(epub_fingerprint(epub_path) + "\n", encoding="utf-8")
     count = sum(1 for f in src_dir.rglob("*") if f.is_file())
     print(f"[extract] {count} archivos.")
 

@@ -391,6 +391,15 @@ Otras decisiones:
       en cada revisión. El reporte es para el usuario: no hace falta leer
       el libro para saber qué quedó dudoso.
 
+25. EPUB reemplazado por otra versión  (extract_epub, source_outdated)
+    src/ se extrae una vez y es la fuente de verdad. Si el usuario reemplaza
+    el EPUB por una versión nueva con el mismo nombre, el script seguía con
+    la copia vieja sin avisar. Ahora work/<libro>/origen.sha1 guarda la
+    huella del EPUB extraído: si cambió, src/ se extrae de nuevo y la caché
+    (por texto) reutiliza todo lo que no cambió. En carpetas anteriores a la
+    huella decide la fecha (EPUB más nuevo que src/). build_epub.py se niega
+    a armar un libro cuyo original cambió sin traducirlo antes.
+
 Uso:
     .venv/bin/python translate_epub.py <entrada.epub> --src <idioma> [--tgt es] [--batch 32] [-q]
 

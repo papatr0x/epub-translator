@@ -101,6 +101,11 @@ LATEX_SYMBOLS = {
     "times": "×", "cdot": "·", "pm": "±", "le": "≤", "leq": "≤", "ge": "≥",
     "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "infty": "∞", "to": "→",
     "rightarrow": "→", "ldots": "…", "dots": "…", "in": "∈",
+    # Flechas lógicas: «=⇒» de un libro hecho desde PDF salía «$\\implies$»
+    "implies": "⟹", "Rightarrow": "⇒", "Leftarrow": "⇐", "iff": "⟺",
+    "Leftrightarrow": "⇔", "leftarrow": "←", "mapsto": "↦", "cdots": "⋯",
+    "equiv": "≡", "sim": "∼", "forall": "∀", "exists": "∃", "subset": "⊂",
+    "subseteq": "⊆", "cup": "∪", "cap": "∩", "notin": "∉", "partial": "∂",
 }
 LATEX_ACCENTS = {"vec": "\u20d7", "bar": "\u0305", "hat": "\u0302", "tilde": "\u0303"}
 LATEX_STYLE_RE = re.compile(r"\\(?:mathrm|mathit|mathbf|text|operatorname)\{([^{}]*)\}")

@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from epub_translate.cache import TranslationCache  # noqa: E402
+from epub_translate.epub import extract_epub, fingerprint_file  # noqa: E402
 from epub_translate.names import enforce_names, glossary_names  # noqa: E402
 from epub_translate.notes import Note, notes_block, parse_notes  # noqa: E402
 from epub_translate.quality import parse_verdict, review_quality, suspect  # noqa: E402
@@ -172,6 +173,9 @@ class OutputProblem(unittest.TestCase):
     def test_unwrap_simple_math(self):
         self.assertEqual(unwrap_math("functions f", "funciones $f$"), "funciones f")
         self.assertEqual(unwrap_math("costs $5 or $6", "$5 o $6"), "$5 o $6")
+        self.assertEqual(unwrap_math("a =⇒ b", "a $\\implies$ b"), "a ⟹ b")
+        self.assertEqual(unwrap_math("Chi-2 test", "prueba de $\\chi^{2}$"), "prueba de χ²")
+        self.assertEqual(unwrap_math("mod p", "$a \\pmod p$"), "$a \\pmod p$")  # queda: se rechaza
 
 
 class TextHelpers(unittest.TestCase):
@@ -348,6 +352,36 @@ class Quality(unittest.TestCase):
             again = TranslationCache(d / "c.jsonl", "en", "es", model="m/x", read_only=True)
             self.assertEqual([again.is_judged(t) for t in ("One cat.", "Two dogs.")],
                              [True, False])
+
+
+class Extract(unittest.TestCase):
+    def epub(self, path: Path, text: str):
+        import zipfile
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("mimetype", "application/epub+zip")
+            z.writestr("OEBPS/c.xhtml", f"<p>{text}</p>")
+
+    def test_changed_epub_is_extracted_again(self):
+        import contextlib, io, os
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            d = Path(d)
+            book, src = d / "b.epub", d / "work" / "b" / "src"
+            page = src / "OEBPS" / "c.xhtml"
+            self.epub(book, "one")
+            extract_epub(book, src)
+            self.epub(book, "one")  # mismo contenido: no se extrae de nuevo
+            page.write_text("<p>marca</p>")
+            extract_epub(book, src)
+            self.assertEqual(page.read_text(), "<p>marca</p>")
+            self.epub(book, "two")  # versión nueva del libro
+            extract_epub(book, src)
+            self.assertEqual(page.read_text(), "<p>two</p>")
+            # Carpeta de antes de la huella: decide la fecha del EPUB
+            fingerprint_file(src).unlink()
+            self.epub(book, "three")
+            os.utime(src / "mimetype", (0, 0))
+            extract_epub(book, src)
+            self.assertEqual(page.read_text(), "<p>three</p>")
 
 if __name__ == "__main__":
     unittest.main()

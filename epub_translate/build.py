@@ -37,7 +37,8 @@ from lxml import etree
 from .book import apply_translations
 from .cache import TranslationCache
 from .epub import (
-    book_dirs, cache_path, find_ncx, find_opf, ncx_label_nodes, resolve_href, spine_files,
+    book_dirs, cache_path, find_ncx, find_opf, ncx_label_nodes, resolve_href, source_outdated,
+    spine_files,
 )
 from .names import enforce_names, glossary_names
 from .notes import load_notes
@@ -236,6 +237,10 @@ def build(input_epub: Path, output_epub: Path | None, src_lang: str, tgt_lang: s
     cpath = cache_path(work_dir, src_lang, tgt_lang)
     if not (src_dir / "mimetype").exists() or not cpath.exists():
         print(f"❌ No hay traducciones para {input_epub.name}. Corre primero translate_epub.py.")
+        sys.exit(1)
+    if source_outdated(input_epub, src_dir):
+        print(f"❌ {input_epub.name} cambió desde que se tradujo. Corre primero translate_epub.py "
+              "(traduce solo lo nuevo).")
         sys.exit(1)
     # Las mismas notas que usó translate_epub.py: forman parte de la clave de caché
     cache = TranslationCache(cpath, src_lang, tgt_lang, model=model, read_only=True,

@@ -138,6 +138,11 @@ Vuelve a ejecutar el mismo comando de traducción: solo traduce lo que falta. La
 defectuosas de ejecuciones anteriores (bucles, respuestas que no son traducciones) se detectan
 y se rehacen solas.
 
+Si reemplazas el EPUB original por una versión nueva (con el mismo nombre), al relanzar la
+traducción se detecta el cambio, se vuelve a extraer y se traduce solo el texto nuevo o
+cambiado: lo que ya estaba traducido se reutiliza. `build_epub.py` no arma un libro cuyo
+original cambió sin traducirlo antes.
+
 ### Notas de traducción (acepciones y modismos)
 
 Algunas palabras tienen varias acepciones y el modelo a veces elige la equivocada. Por
@@ -244,6 +249,7 @@ Todo queda en `work/<nombre del libro>/`:
 | `cache_<src>-<tgt>.jsonl` | Las traducciones: es el progreso. Si lo borras, se empieza de cero |
 | `build/` | El contenido del último EPUB armado |
 | `modelo.txt` | El último modelo usado con este libro |
+| `origen.sha1` | Huella del EPUB extraído en `src/` (para notar si lo reemplazas) |
 | `revision_<src>-<tgt>.md` | Lo que la revisión de calidad no logró corregir |
 
 ## Google Colab
