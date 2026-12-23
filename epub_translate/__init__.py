@@ -347,8 +347,11 @@ Otras decisiones:
       las pasaba a LaTeX, también en libros sin fórmulas («Chi-2» →
       «$\\chi^{2}$», 4 párrafos de un libro de estadística). El LaTeX simple
       se escribe en Unicode (unwrap_math): $f$ → f, $\\chi^{2}$ → χ²,
-      $\\vec{u}$ → u⃗. Lo que no se puede escribir así («\\pmod», «\\frac») se
-      reintenta y, si sigue, queda el original (output_problem).
+      $\\vec{u}$ → u⃗, $\\hat{\\omega}$ → ω̂. Si el original trae los índices
+      como <sub>/<sup>, «x_{t}» vuelve a ser «x<sub>t</sub>» (así el párrafo
+      no se parte en fragmentos); si no, se usan los índices Unicode (xₜ). Lo
+      que no se puede escribir así («\\pmod», «\\frac») se reintenta y, si
+      sigue, queda el original (output_problem).
 
 23. Texto alternativo y descripción  (translate_alt, translate_fragment)
     - El alt de las imágenes se traduce si describe la imagen con palabras:

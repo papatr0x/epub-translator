@@ -174,6 +174,10 @@ class OutputProblem(unittest.TestCase):
         self.assertEqual(unwrap_math("functions f", "funciones $f$"), "funciones f")
         self.assertEqual(unwrap_math("costs $5 or $6", "$5 o $6"), "$5 o $6")
         self.assertEqual(unwrap_math("a =⇒ b", "a $\\implies$ b"), "a ⟹ b")
+        self.assertEqual(unwrap_math("x<sub>t</sub> ∼ p", "$x_{t} \\sim p(x_{t-1})$"),
+                         "x<sub>t</sub> ∼ p(x<sub>t-1</sub>)")  # como el original
+        self.assertEqual(unwrap_math("x_t", "$x_{t-1}$"), "xₜ₋₁")
+        self.assertEqual(unwrap_math("v", "$\\hat{\\omega}$, $\\bar{\\mu}$, $b^{\\prime}$"), "ω̂, μ̄, b′")
         self.assertEqual(unwrap_math("Chi-2 test", "prueba de $\\chi^{2}$"), "prueba de χ²")
         self.assertEqual(unwrap_math("mod p", "$a \\pmod p$"), "$a \\pmod p$")  # queda: se rechaza
 
